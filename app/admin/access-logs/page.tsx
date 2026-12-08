@@ -68,7 +68,7 @@ export default function AccessLogsPage() {
   useEffect(() => {
     fetchLogs();
   }, []);
-
+  
   const fetchLogs = async () => {
     setIsLoading(true);
     const { data, error } = await supabase

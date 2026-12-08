@@ -16,6 +16,7 @@ interface DbMember {
   grade: string;
   role: string;
   created_at: string;
+  is_favorite?: boolean;
 }
 
 export default function AdminCourtsPage() {
@@ -24,6 +25,7 @@ export default function AdminCourtsPage() {
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);    
   const [isMemberPopupOpen, setIsMemberPopupOpen] = useState(false);                
   const [memberSearchTerm, setMemberSearchTerm] = useState('');                     
+  const [isFavoriteDrawerOpen, setIsFavoriteDrawerOpen] = useState(false);
   const [isEditingInfo, setIsEditingInfo] = useState(false);                        
   
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -122,7 +124,7 @@ export default function AdminCourtsPage() {
   const fetchDbMembers = async () => {
     const { data } = await supabase
       .from('members')
-      .select('id, name, age, gender, grade, role, created_at, role')
+      .select('id, name, age, gender, grade, role, created_at, is_favorite')
       .eq('del_type', 'N');
     
     if (data) {
@@ -770,67 +772,151 @@ export default function AdminCourtsPage() {
 
       {isMemberPopupOpen && (
         <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center z-[100] p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm flex flex-col overflow-hidden max-h-[80vh]">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-              <h2 className="text-lg font-extrabold text-slate-800">기존 회원 불러오기</h2>
-              <button onClick={() => {setIsMemberPopupOpen(false); setMemberSearchTerm('');}} className="text-slate-400 hover:text-slate-600">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-              </button>
-            </div>
-            
-            <div className="p-4 border-b border-slate-100">
-              <input 
-                type="text" 
-                placeholder="이름 검색..." 
-                value={memberSearchTerm}
-                onChange={(e) => setMemberSearchTerm(e.target.value)}
-                className="w-full px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
+          <div className={`flex flex-col md:flex-row items-stretch gap-3 w-full ${isFavoriteDrawerOpen ? 'max-w-3xl' : 'max-w-sm'} max-h-[80vh] transition-all`}>
+            {/* 기존 회원 불러오기 카드 */}
+            <div className="bg-white rounded-2xl shadow-xl w-full md:w-96 flex flex-col overflow-hidden shrink-0">
+              <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50">
+                <h2 className="text-lg font-extrabold text-slate-800">기존 회원 불러오기</h2>
+                <button
+                  onClick={() => {
+                    setIsMemberPopupOpen(false);
+                    setMemberSearchTerm('');
+                    setIsFavoriteDrawerOpen(false);
+                  }}
+                  className="text-slate-400 hover:text-slate-600"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+              </div>
+              
+              <div className="p-4 border-b border-slate-100 flex items-center gap-2">
+                <input 
+                  type="text" 
+                  placeholder="이름 검색..." 
+                  value={memberSearchTerm}
+                  onChange={(e) => setMemberSearchTerm(e.target.value)}
+                  className="flex-1 px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setIsFavoriteDrawerOpen(prev => !prev)}
+                  title="즐겨찾기 목록 열기/닫기"
+                  className={`w-10 h-10 shrink-0 rounded-lg border flex items-center justify-center text-base font-bold transition-colors cursor-pointer ${
+                    isFavoriteDrawerOpen
+                      ? 'bg-amber-100 text-amber-600 border-amber-300'
+                      : 'bg-slate-50 text-amber-500 border-slate-200 hover:bg-amber-50'
+                  }`}
+                >
+                  ★
+                </button>
+              </div>
 
-            <div className="flex-1 overflow-y-auto p-2">
-              {dbMembers
-                .filter(m => m.name.includes(memberSearchTerm))
-                .map(member => {
-                  const isAdded = players.some(p => {
-                    const playerAge = String(p.age).replace(/[^0-9]/g, '');
-                    const memberAge = String(member.age).replace(/[^0-9]/g, '');
-                    
-                    return p.name === member.name && p.gender === member.gender && playerAge === memberAge && p.role === member.role;
-                  });
+              <div className="flex-1 overflow-y-auto p-2">
+                {dbMembers
+                  .filter(m => m.name.includes(memberSearchTerm))
+                  .map(member => {
+                    const isAdded = players.some(p => {
+                      const playerAge = String(p.age).replace(/[^0-9]/g, '');
+                      const memberAge = String(member.age).replace(/[^0-9]/g, '');
+                      
+                      return p.name === member.name && p.gender === member.gender && playerAge === memberAge && p.role === member.role;
+                    });
 
-                  return (
-                    <div key={member.id} className="flex items-center justify-between p-3 hover:bg-slate-50 rounded-xl transition-colors border-b border-slate-50 last:border-0">
-                      <div>
-                        <div className="font-bold text-slate-800 flex items-center gap-1.5">
-                          {member.name}
-                          {member.role === '모임장' && (
-                            <span className="bg-purple-100 text-purple-700 text-xs font-extrabold px-2 py-0.5 rounded-full border border-purple-200">모임장</span>
-                          )}
-                          {member.role === '운영진' && (
-                            <span className="bg-blue-100 text-blue-700 text-xs font-extrabold px-2 py-0.5 rounded-full border border-blue-200">운영진</span>
-                          )}
+                    return (
+                      <div key={member.id} className="flex items-center justify-between p-3 hover:bg-slate-50 rounded-xl transition-colors border-b border-slate-50 last:border-0">
+                        <div>
+                          <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                            {member.name}
+                            {member.role === '모임장' && (
+                              <span className="bg-purple-100 text-purple-700 text-xs font-extrabold px-2 py-0.5 rounded-full border border-purple-200">모임장</span>
+                            )}
+                            {member.role === '운영진' && (
+                              <span className="bg-blue-100 text-blue-700 text-xs font-extrabold px-2 py-0.5 rounded-full border border-blue-200">운영진</span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5">{member.gender} · {member.grade}조</div>
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">{member.gender} · {member.grade}조</div>
+                        <button
+                          onClick={() => handleAddMemberToLobby(member)}
+                          disabled={isAdded}
+                          className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                            isAdded 
+                              ? 'bg-slate-100 text-slate-400 cursor-not-allowed' 
+                              : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200'
+                          }`}
+                        >
+                          {isAdded ? '추가됨' : '추가'}
+                        </button>
                       </div>
-                      <button
-                        onClick={() => handleAddMemberToLobby(member)}
-                        disabled={isAdded}
-                        className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                          isAdded 
-                            ? 'bg-slate-100 text-slate-400 cursor-not-allowed' 
-                            : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200'
-                        }`}
-                      >
-                        {isAdded ? '추가됨' : '추가'}
-                      </button>
-                    </div>
-                  );
-                })}
-              {dbMembers.filter(m => m.name.includes(memberSearchTerm)).length === 0 && (
-                <div className="text-center text-slate-400 text-sm py-10">검색된 회원이 없습니다.</div>
-              )}
+                    );
+                  })}
+                {dbMembers.filter(m => m.name.includes(memberSearchTerm)).length === 0 && (
+                  <div className="text-center text-slate-400 text-sm py-10">검색된 회원이 없습니다.</div>
+                )}
+              </div>
             </div>
+
+            {/* 별표 아이콘 클릭 시 옆으로 생성되는 즐겨찾기 회원 목록 */}
+            {isFavoriteDrawerOpen && (
+              <div className="bg-white rounded-2xl shadow-xl flex-1 flex flex-col overflow-hidden border border-amber-200 min-h-[240px]">
+                <div className="p-5 border-b border-amber-100 flex justify-between items-center bg-amber-50/70">
+                  <h3 className="text-base font-extrabold text-amber-900">
+                    ★ 즐겨찾기 회원 ({dbMembers.filter(m => m.is_favorite).length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setIsFavoriteDrawerOpen(false)}
+                    className="text-slate-400 hover:text-slate-600 text-xs font-bold px-2 py-1 rounded hover:bg-white/70 cursor-pointer"
+                  >
+                    닫기
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-2">
+                  {dbMembers
+                    .filter(m => m.is_favorite)
+                    .map(member => {
+                      const isAdded = players.some(p => {
+                        const playerAge = String(p.age).replace(/[^0-9]/g, '');
+                        const memberAge = String(member.age).replace(/[^0-9]/g, '');
+                        return p.name === member.name && p.gender === member.gender && playerAge === memberAge && p.role === member.role;
+                      });
+
+                      return (
+                        <div key={`fav-${member.id}`} className="flex items-center justify-between p-3 hover:bg-amber-50/40 rounded-xl transition-colors border-b border-slate-50 last:border-0">
+                          <div>
+                            <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                              {member.name}
+                              {member.role === '모임장' && (
+                                <span className="bg-purple-100 text-purple-700 text-xs font-extrabold px-2 py-0.5 rounded-full border border-purple-200">모임장</span>
+                              )}
+                              {member.role === '운영진' && (
+                                <span className="bg-blue-100 text-blue-700 text-xs font-extrabold px-2 py-0.5 rounded-full border border-blue-200">운영진</span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500 mt-0.5">{member.gender} · {member.grade}조</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleAddMemberToLobby(member)}
+                            disabled={isAdded}
+                            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                              isAdded
+                                ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                : 'bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer'
+                            }`}
+                          >
+                            {isAdded ? '추가됨' : '추가'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  {dbMembers.filter(m => m.is_favorite).length === 0 && (
+                    <div className="text-center text-slate-400 text-sm py-10">즐겨찾기된 회원이 없습니다.</div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

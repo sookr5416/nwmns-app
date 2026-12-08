@@ -13,24 +13,6 @@ export default function AdminActivityTracker() {
     return localStorage.getItem('adminId') || sessionStorage.getItem('adminId') || 'ADMIN';
   };
 
-  // 1. 메뉴/페이지 이동 감지 (PAGE_VIEW)
-  useEffect(() => {
-    if (!pathname || pathname === lastPathRef.current) return;
-    lastPathRef.current = pathname;
-
-    const adminId = getAdminId();
-
-    fetch('/api/admin/log', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        adminId,
-        actionType: 'PAGE_VIEW',
-        path: pathname,
-      }),
-    }).catch((err) => console.error('페이지 이동 로그 실패:', err));
-  }, [pathname]);
-
   // 2. 창 닫기 / 탭 종료 감지 (WINDOW_CLOSE)
   useEffect(() => {
     const handleBeforeUnload = () => {

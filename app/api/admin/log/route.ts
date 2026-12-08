@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     await supabaseAdmin.from('admin_access_logs').insert([{
       admin_id: adminId,
       status: (actionType || '').includes('FAILED') ? 'FAILED' : 'SUCCESS',
-      action_type: actionType || 'PAGE_VIEW',
+      action_type: actionType,
       path: path || null,
       ip_address: ip,
       user_agent: userAgent,

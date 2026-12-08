@@ -13,7 +13,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   const lastLoggedPathRef = useRef<string>('');
 
-  const logActivity = (actionType: 'PAGE_VIEW' | 'LOGOUT' | 'WINDOW_CLOSE', targetPath?: string) => {
+  const logActivity = (actionType: 'LOGOUT' | 'WINDOW_CLOSE', targetPath?: string) => {
     const adminId = sessionStorage.getItem('adminId') || currentAdminId || 'ADMIN';
     const path = targetPath || pathname;
 
@@ -48,7 +48,6 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     if (lastLoggedPathRef.current === pathname) return;
     lastLoggedPathRef.current = pathname;
 
-    logActivity('PAGE_VIEW', pathname);
   }, [pathname, isAuthorized]);
 
   useEffect(() => {

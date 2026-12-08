@@ -20,6 +20,7 @@ interface Member {
   del_type?: string;
   del_reason?: string;
   att_reason?: string; 
+  is_favorite?: boolean;
   attendances?: Attendance[]; 
 }
 
@@ -28,7 +29,6 @@ type SortOrder = 'asc' | 'desc' | null;
 
 export default function MemberManagementPage() {
   const [members, setMembers] = useState<Member[]>([]);
-  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   
   // 제출 중 상태 (더블 클릭 방지용)
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -40,6 +40,7 @@ export default function MemberManagementPage() {
   const [searchGrade, setSearchGrade] = useState('all');
   const [searchJoinMonth, setSearchJoinMonth] = useState('all');   
   const [searchAttReason, setSearchAttReason] = useState(''); 
+  const [searchFavoriteOnly, setSearchFavoriteOnly] = useState(false);
 
   // '조회' 버튼을 눌렀을 때만 실제 적용되는 검색 상태
   const [appliedSearchName, setAppliedSearchName] = useState('');
@@ -48,6 +49,7 @@ export default function MemberManagementPage() {
   const [appliedSearchGrade, setAppliedSearchGrade] = useState('all');
   const [appliedSearchJoinMonth, setAppliedSearchJoinMonth] = useState('all');
   const [appliedSearchAttReason, setAppliedSearchAttReason] = useState(''); 
+  const [appliedSearchFavoriteOnly, setAppliedSearchFavoriteOnly] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState<number>(20);
@@ -116,6 +118,32 @@ export default function MemberManagementPage() {
     if (error) console.error("데이터 로드 에러:", error);
   };
 
+  const handleToggleFavorite = async (member: Member) => {
+    const nextFavorite = !member.is_favorite;
+    const previousMembers = [...members];
+
+    setMembers(prev =>
+      prev.map(m => (m.id === member.id ? { ...m, is_favorite: nextFavorite } : m))
+    );
+
+    const { error } = await supabase
+      .from('members')
+      .update({ is_favorite: nextFavorite })
+      .eq('id', member.id);
+
+    if (error) {
+      setMembers(previousMembers);
+      showPopup('alert', '오류', '즐겨찾기 상태 변경에 실패했습니다.');
+      return;
+    }
+
+    logMemberAction(
+      'MEMBER_UPDATE',
+      `[즐겨찾기 ${nextFavorite ? '등록' : '해제'}] ${member.name}`,
+      `즐겨찾기(${!nextFavorite} ➔ ${nextFavorite})`
+    );
+  };
+
   const checkTodayGatheringExists = async () => {
     const now = new Date();
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -140,10 +168,11 @@ export default function MemberManagementPage() {
     setAppliedSearchGrade(searchGrade);
     setAppliedSearchJoinMonth(searchJoinMonth);
     setAppliedSearchAttReason(searchAttReason); 
+    setAppliedSearchFavoriteOnly(searchFavoriteOnly);
     setCurrentPage(1);
   };
 
-  const hasActiveFilter = appliedSearchName || appliedSearchBirthMonth !== 'all' || appliedSearchGender !== 'all' || appliedSearchGrade !== 'all' || appliedSearchJoinMonth !== 'all' || appliedSearchAttReason;
+  const hasActiveFilter = appliedSearchName || appliedSearchBirthMonth !== 'all' || appliedSearchGender !== 'all' || appliedSearchGrade !== 'all' || appliedSearchJoinMonth !== 'all' || appliedSearchAttReason || appliedSearchFavoriteOnly;
 
   const resetForm = () => {
     const now = new Date();
@@ -357,53 +386,6 @@ export default function MemberManagementPage() {
     }
   };
 
-  const handleBatchAttend = async () => {
-    if (selectedMemberIds.length === 0) {
-      return showPopup('alert', '선택 오류', '코트 대기(로비) 명단에 추가할 회원을 체크박스로 선택해주세요.');
-    }
-
-    const targets = members.filter(m => selectedMemberIds.includes(m.id));
-
-    const { data: currentPlayers } = await supabase.from('players').select('name, age, gender');
-    if (currentPlayers) {
-      const alreadyInLobby = targets.filter(target => 
-        currentPlayers.some(p => 
-          p.name.trim() === target.name.trim() && 
-          String(p.age).trim() === String(target.age).trim() && 
-          p.gender === target.gender
-        )
-      );
-      
-      if (alreadyInLobby.length > 0) {
-        const names = alreadyInLobby.map(m => m.name).join(', ');
-        return showPopup('alert', '로비 중복 경고', `이미 로비(코트 대기) 명단에 등록된 회원이 포함되어 있습니다.\n(${names})\n\n해당 회원을 체크 해제하거나 코트 현황판에서 먼저 삭제 후 다시 시도해주세요.`);
-      }
-    }
-
-    showPopup('confirm', '정모 참석 확인', `총 ${targets.length}명을 정모 참석(코트 대기) 명단에 추가하시겠습니까?`, async () => {
-      closePopup(); 
-      
-      const timeBase = Date.now();
-      const playerInserts = targets.map((m, idx) => ({
-        id: String(timeBase + idx), 
-        name: m.name.trim(), 
-        age: String(m.age).trim(), 
-        gender: m.gender, 
-        grade: m.grade, 
-        count: 0, 
-        status: 'lobby'
-      }));
-
-      try {
-        if (playerInserts.length > 0) await supabase.from('players').insert(playerInserts);
-        showPopup('alert', '처리 완료', '성공적으로 로비 명단에 추가되었습니다.');
-        setSelectedMemberIds([]); 
-      } catch (error) {
-        showPopup('alert', '오류', '로비 추가 중 오류가 발생했습니다.');
-      }
-    });
-  };
-
   const handleDeleteMemberClick = (id: string, memberName: string) => {
     setMemberToDelete({ id, name: memberName });
     setDeleteReason(''); 
@@ -456,7 +438,6 @@ export default function MemberManagementPage() {
     }
 
     setMembers(members.filter(m => m.id !== id));
-    setSelectedMemberIds(selectedMemberIds.filter(selId => selId !== id)); 
     closeDeleteModal(); 
 
     logMemberAction('MEMBER_DELETE', `[회원 삭제/비활성화] ${name} (사유: ${deleteReason || '없음'})`);
@@ -529,6 +510,7 @@ export default function MemberManagementPage() {
   };
 
   const filteredMembers = members.filter(member => {
+    if (appliedSearchFavoriteOnly && !member?.is_favorite) return false;
     if (appliedSearchName && !member?.name?.toLowerCase().includes(appliedSearchName.toLowerCase())) return false;
     if (appliedSearchGender !== 'all' && member?.gender !== appliedSearchGender) return false;
     if (appliedSearchGrade !== 'all' && member?.grade !== appliedSearchGrade) return false;
@@ -614,8 +596,19 @@ export default function MemberManagementPage() {
 
       {/* 다중 검색 조건 영역 */}
       <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 mb-6">
-        <h2 className="text-sm font-bold text-slate-700 mb-4">상세 검색</h2>
-        
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-bold text-slate-700 mb-4">상세 검색</h2>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-lg transition-colors">
+            <input
+              type="checkbox"
+              checked={searchFavoriteOnly}
+              onChange={(e) => setSearchFavoriteOnly(e.target.checked)}
+              className="w-3.5 h-3.5 text-amber-500 rounded border-amber-300 focus:ring-amber-400 cursor-pointer"
+            />
+            <span>★ 즐겨찾기 회원만 ({members.filter(m => m.is_favorite).length}명)</span>
+          </label>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 w-full">
           <div className="flex flex-col">
             <span className="text-xs font-bold text-slate-500 mb-1 ml-1">이름</span>
@@ -706,12 +699,6 @@ export default function MemberManagementPage() {
         </div>
         
         <div className="flex flex-col md:flex-row items-center gap-2 w-full md:w-auto">
-          <button 
-            onClick={handleBatchAttend}
-            className="w-full md:w-auto px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-bold rounded-lg shadow-sm transition-colors whitespace-nowrap active:scale-95"
-          >
-            정모 참석 {selectedMemberIds.length > 0 ? `(${selectedMemberIds.length}명)` : ''}
-          </button>
 
           <select 
             value={itemsPerPage} 
@@ -727,30 +714,16 @@ export default function MemberManagementPage() {
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden overflow-x-auto">
-        <table className="w-full min-w-[1100px] table-fixed text-left whitespace-nowrap">
+        <table className="w-full min-w-[1080px] table-fixed text-left whitespace-nowrap">
           <colgroup>
-            {['w-14', 'w-40', 'w-32', 'w-24', 'w-24', 'w-32', 'w-32', 'w-auto', 'w-32', 'w-40'].map((w, i) => (
+            {['w-14', 'w-40', 'w-32', 'w-24', 'w-24', 'w-32', 'w-32', 'w-auto', 'w-32', 'w-36'].map((w, i) => (
               <col key={i} className={w} />
             ))}
           </colgroup>
 
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 text-sm select-none">
             <tr>
-              <th className="px-4 py-4 text-center">
-                <input 
-                  type="checkbox" 
-                  checked={currentMembers.length > 0 && currentMembers.every(m => selectedMemberIds.includes(m.id))}
-                  onChange={(e) => {
-                    const currentIds = currentMembers.map(m => m.id);
-                    if (e.target.checked) {
-                      setSelectedMemberIds(prev => Array.from(new Set([...prev, ...currentIds])));
-                    } else {
-                      setSelectedMemberIds(prev => prev.filter(id => !currentIds.includes(id)));
-                    }
-                  }}
-                  className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer"
-                />
-              </th>
+              <th className="px-3 py-4 text-center font-bold">★</th>
               
               <th onClick={() => handleSort('name')} className="px-4 py-4 text-center font-bold cursor-pointer hover:text-indigo-600 transition-colors">
                 이름 {sortField === 'name' && (sortOrder === 'asc' ? '▲' : '▼')}
@@ -788,20 +761,22 @@ export default function MemberManagementPage() {
               const now = new Date();
               const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
               const isCheckedToday = member.attendances?.some(a => a.attended_date === today);
-              const isSelected = selectedMemberIds.includes(member.id);
 
               return (
-                <tr key={member.id} className={`transition-colors ${isSelected ? 'bg-indigo-50/50' : 'hover:bg-slate-50/50'}`}>
-                  <td className="px-4 py-4 text-center">
-                    <input 
-                      type="checkbox" 
-                      checked={isSelected}
-                      onChange={(e) => {
-                        if (e.target.checked) setSelectedMemberIds(prev => [...prev, member.id]);
-                        else setSelectedMemberIds(prev => prev.filter(id => id !== member.id));
-                      }}
-                      className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500 cursor-pointer"
-                    />
+                <tr key={member.id} className="hover:bg-slate-50/50 transition-colors">
+                  <td className="px-3 py-4 text-center">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFavorite(member)}
+                      title={member.is_favorite ? '즐겨찾기 해제' : '즐겨찾기 등록'}
+                      className={`px-2 py-1 text-sm font-bold rounded-md transition-colors cursor-pointer ${
+                        member.is_favorite
+                          ? 'bg-amber-100 text-amber-600 hover:bg-amber-200 border border-amber-200'
+                          : 'bg-slate-50 text-slate-400 hover:text-amber-500 hover:bg-amber-50 border border-slate-200'
+                      }`}
+                    >
+                      {member.is_favorite ? '★' : '☆'}
+                    </button>
                   </td>
                   <td className="px-6 py-4 font-bold text-slate-800 text-center">
                     <div className="flex items-center gap-1.5 truncate text-center justify-center">
