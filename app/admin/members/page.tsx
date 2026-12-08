@@ -144,23 +144,6 @@ export default function MemberManagementPage() {
     );
   };
 
-  const checkTodayGatheringExists = async () => {
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    
-    const { data, error } = await supabase
-      .from('gatherings')
-      .select('id')
-      .eq('gathering_date', today);
-
-    if (error) {
-      console.error("정모 조회 에러:", error);
-      return false;
-    }
-
-    return data && data.length > 0;
-  };
-
   const handleSearch = () => {
     setAppliedSearchName(searchName);
     setAppliedSearchBirthMonth(searchBirthMonth);
@@ -444,32 +427,6 @@ export default function MemberManagementPage() {
     showPopup('alert', '삭제 완료', hasAttendance ? '출석 기록이 존재하여 안전하게 비활성화 처리되었습니다.' : '회원이 성공적으로 삭제되었습니다.');
   };
 
-  const handleCheckIn = async (memberId: string, memberName: string) => {
-    const hasGathering = await checkTodayGatheringExists();
-    if (!hasGathering) {
-      return showPopup('alert', '출석 불가', '오늘 등록된 정모 일정이 없어 출석 처리할 수 없습니다.\n[정모 정보 및 일정 관리] 메뉴에서 오늘 일정을 먼저 등록해주세요.');
-    }
-
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const targetMember = members.find(m => m.id === memberId);
-    
-    if (targetMember?.attendances?.some(a => a.attended_date === today)) {
-      return showPopup('alert', '출석 완료', `이미 오늘 출석 처리되었습니다!`);
-    }
-
-    showPopup('confirm', '출석 확인', `${memberName} 회원님을 오늘 날짜(${today})로 출석 처리하시겠습니까?`, async () => {
-      closePopup();
-      const { error } = await supabase.from('attendances').insert([{ member_id: memberId, attended_date: today }]);
-      if (error) {
-        showPopup('alert', '오류', '출석 처리 중 오류가 발생했습니다.');
-      } else {
-        showPopup('alert', '출석 완료', `${memberName} 회원님의 출석 처리가 완료되었습니다.`);
-        fetchMembers();
-      }
-    });
-  };
-
   const formatDOB = (dobStr: string) => {
     const clean = dobStr.replace(/[^0-9]/g, ''); 
     if (clean.length === 8) return `${clean.substring(2, 4)}.${clean.substring(4, 6)}.${clean.substring(6, 8)}`;
@@ -714,9 +671,9 @@ export default function MemberManagementPage() {
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden overflow-x-auto">
-        <table className="w-full min-w-[1080px] table-fixed text-left whitespace-nowrap">
+        <table className="w-full min-w-[1040px] table-fixed text-left whitespace-nowrap">
           <colgroup>
-            {['w-14', 'w-40', 'w-32', 'w-24', 'w-24', 'w-32', 'w-32', 'w-auto', 'w-32', 'w-36'].map((w, i) => (
+            {['w-14', 'w-40', 'w-32', 'w-24', 'w-24', 'w-32', 'w-32', 'w-auto', 'w-32', 'w-24'].map((w, i) => (
               <col key={i} className={w} />
             ))}
           </colgroup>
@@ -760,7 +717,6 @@ export default function MemberManagementPage() {
 
               const now = new Date();
               const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-              const isCheckedToday = member.attendances?.some(a => a.attended_date === today);
 
               return (
                 <tr key={member.id} className="hover:bg-slate-50/50 transition-colors">
@@ -804,13 +760,6 @@ export default function MemberManagementPage() {
                     <span className="inline-flex items-center justify-center bg-indigo-50 text-indigo-700 font-bold w-8 h-8 rounded-full">{monthlyCount}</span>
                   </td>
                   <td className="px-6 py-4 text-right space-x-2">
-                    <button 
-                      onClick={() => handleCheckIn(member.id, member.name)}
-                      disabled={isCheckedToday}
-                      className={`px-3 py-1.5 text-sm font-bold rounded-md transition-colors ${isCheckedToday ? 'bg-emerald-100 text-emerald-700 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'}`}
-                    >
-                      {isCheckedToday ? '✓ 완료' : '출석'}
-                    </button>
                     <button 
                       onClick={() => openEditModal(member)}
                       className="px-2.5 py-1.5 text-sm font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
