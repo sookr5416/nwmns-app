@@ -671,9 +671,9 @@ export default function MemberManagementPage() {
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden overflow-x-auto">
-        <table className="w-full min-w-[1040px] table-fixed text-left whitespace-nowrap">
+        <table className="w-full min-w-[1100px] table-fixed text-left whitespace-nowrap">
           <colgroup>
-            {['w-14', 'w-40', 'w-32', 'w-24', 'w-24', 'w-32', 'w-32', 'w-auto', 'w-32', 'w-24'].map((w, i) => (
+            {['w-14', 'w-40', 'w-32', 'w-24', 'w-24', 'w-32', 'w-32', 'w-auto', 'w-32', 'w-36'].map((w, i) => (
               <col key={i} className={w} />
             ))}
           </colgroup>
@@ -762,10 +762,27 @@ export default function MemberManagementPage() {
                   <td className="px-6 py-4 text-right space-x-2">
                     <button 
                       onClick={() => openEditModal(member)}
-                      className="px-2.5 py-1.5 text-sm font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
+                      className="px-2.5 py-1.5 text-sm font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
                     >
                       수정
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => handleDeleteMemberClick(member.id, member.name)}
+                        disabled={member.role === '모임장' || member.role === '운영진' || isSubmitting}
+                        className={`px-2.5 py-1.5 text-sm font-bold rounded-lg transition-colors ${
+                          member.role === '모임장' || member.role === '운영진'
+                            ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                            : 'text-red-500 bg-red-50 hover:bg-red-500 hover:text-white cursor-pointer'
+                        }`}
+                        title={
+                          member.role === '모임장' || member.role === '운영진'
+                            ? '모임장/운영진은 삭제할 수 없습니다.'
+                            : '회원 삭제'
+                        }
+                      >
+                        삭제
+                      </button>
                   </td>
                 </tr>
               );
@@ -991,30 +1008,7 @@ export default function MemberManagementPage() {
               </div>
 
               <div className="pt-4 flex items-center justify-between border-t border-slate-100 mt-6">
-                
                 <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const isStaff = editingMember.role === '모임장' || editingMember.role === '운영진';
-                      if (isStaff) return; // 클릭 무시
-                      const memberId = editingMember.id;
-                      const memberName = editingMember.name;
-                      closeEditModal();
-                      handleDeleteMemberClick(memberId, memberName);
-                    }}
-                    disabled={editingMember.role === '모임장' || editingMember.role === '운영진' || isSubmitting}
-                    className={`px-4 py-2 text-sm font-bold rounded-lg transition-colors ${
-                      editingMember.role === '모임장' || editingMember.role === '운영진' 
-                        ? 'bg-slate-100 text-slate-400 cursor-not-allowed' 
-                        : 'bg-red-50 text-red-500 hover:bg-red-500 hover:text-white'
-                    }`}
-                    title={editingMember.role === '모임장' || editingMember.role === '운영진' ? '모임장/운영진은 삭제할 수 없습니다.' : '회원 삭제'}
-                  >
-                    삭제
-                  </button>
-
-                  {/* 운영진 부여/해제 버튼 클릭 시 임시 상태만 변경되도록 수정 */}
                   {editingMember.role !== '모임장' && (
                     <button 
                       type="button"
