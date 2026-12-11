@@ -19,6 +19,14 @@ interface DbMember {
   is_favorite?: boolean;
 }
 
+// 실행 취소(Undo) 스냅샷 인터페이스
+interface UndoSnapshot {
+  label: string;
+  players: Player[];
+  courts: Court[];
+  pairCounts: Record<string, Record<string, number>>;
+}
+
 export default function AdminCourtsPage() {
   // UI 상태 관리
   const [isRegOpen, setIsRegOpen] = useState(false);                                
@@ -34,6 +42,11 @@ export default function AdminCourtsPage() {
   const [players, setPlayers] = useState<Player[]>([]);                             
   const [dbMembers, setDbMembers] = useState<DbMember[]>([]);                       
   const [courts, setCourts] = useState<Court[]>([]);                                
+
+  // 실행 취소(Undo) 상태 관리
+  const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const isUndoingRef = useRef(false);
   
   // 신규 게스트 등록 폼 상태
   const [name, setName] = useState<string>('');
@@ -54,6 +67,10 @@ export default function AdminCourtsPage() {
 
   // 데이터 전송 로딩 상태 (이탈 방지용)
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // 추천 4인 팝업 상태
+  const [isRecommendOpen, setIsRecommendOpen] = useState(false);
+  const [recommendedPlayers, setRecommendedPlayers] = useState<Player[]>([]);
 
   // 선수들 간 같이 뛴 횟수를 추적하는 객체 (중복 매칭 경고용)
   const [pairCounts, setPairCounts] = useState<Record<string, Record<string, number>>>(() => {
@@ -84,6 +101,210 @@ export default function AdminCourtsPage() {
 
   const closePopup = () => setPopup(prev => ({ ...prev, isOpen: false }));
 
+  // 급수 점수 변환 (A가 높고 F가 낮음)
+  const getGradeScore = (g: string) => {
+    const map: Record<string, number> = { A: 6, B: 5, C: 4, D: 3, E: 2, F: 1 };
+    return map[g] ?? 3;
+  };
+
+  // 4인 그룹 기준 두 팀(2:2)으로 나눴을 때 최소 팀 평균 차이 및 성별 페널티 계산
+  const evaluateFourGroup = (group: Player[], candidateIndexSum: number) => {
+    const s = group.map(p => getGradeScore(p.grade));
+    const pairings: [[number, number], [number, number]][] = [
+      [[0, 1], [2, 3]],
+      [[0, 2], [1, 3]],
+      [[0, 3], [1, 2]],
+    ];
+
+    let minAvgDiff = Infinity;
+    for (const [[a, b], [c, d]] of pairings) {
+      const avg1 = (s[a] + s[b]) / 2;
+      const avg2 = (s[c] + s[d]) / 2;
+      const diff = Math.abs(avg1 - avg2);
+      if (diff < minAvgDiff) minAvgDiff = diff;
+    }
+
+    // 중복 파트너 횟수 페널티
+    let dupPenalty = 0;
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const cnt = pairCounts[group[i].id]?.[group[j].id] || 0;
+        if (cnt >= 2) dupPenalty += cnt * 80;
+        else dupPenalty += cnt * 8;
+      }
+    }
+
+    // 성별 밸런스 페널티: 남2/여2가 가장 이상적 (0점), 남4/여4는 큰 페널티
+    const maleCount = group.filter(p => p.gender === '남').length;
+    const femaleCount = group.filter(p => p.gender === '여').length;
+    let genderPenalty = 0;
+    if (maleCount === 2 && femaleCount === 2) {
+      genderPenalty = 0;
+    } else if (maleCount === 4 || femaleCount === 4) {
+      genderPenalty = 18;
+    } else {
+      genderPenalty = 7;
+    }
+
+    // 경기 수 페널티
+    const countPenalty = group.reduce((sum, p) => sum + p.count * 2.5, 0);
+
+    return minAvgDiff * 25 + dupPenalty + genderPenalty + countPenalty + candidateIndexSum * 0.15;
+  };
+  
+  // 로비 대기 인원 중 성별/팀 평균 균형 4인 조합 추출 및 팝업 오픈
+  const handleOpenRecommendPopup = () => {
+    const lobbyCandidates = players
+      .filter(p => p.status === 'lobby')
+      .sort((a, b) => {
+        if (a.count !== b.count) return a.count - b.count;
+        return (a.last_game_end_time || 0) - (b.last_game_end_time || 0);
+      });
+
+    if (lobbyCandidates.length < 4) {
+      return showPopup('alert', '인원 부족', '추천 조합을 만들려면 로비 대기 선수가 최소 4명 필요합니다.');
+    }
+
+    // 상위 대기 풀(최대 10명) 내 4인 조합 중 최적 조합 탐색
+    const pool = lobbyCandidates.slice(0, 10);
+    let bestGroup: Player[] = pool.slice(0, 4);
+    let bestScore = Infinity;
+
+    for (let i = 0; i < pool.length - 3; i++) {
+      for (let j = i + 1; j < pool.length - 2; j++) {
+        for (let k = j + 1; k < pool.length - 1; k++) {
+          for (let l = k + 1; l < pool.length; l++) {
+            const group = [pool[i], pool[j], pool[k], pool[l]];
+            const score = evaluateFourGroup(group, i + j + k + l);
+            if (score < bestScore) {
+              bestScore = score;
+              bestGroup = group;
+            }
+          }
+        }
+      }
+    }
+
+    setRecommendedPlayers(bestGroup);
+    setIsRecommendOpen(true);
+  };
+
+  // 팝업에서 '적용' 클릭 시 비어 있는 대기 코트에 배정
+  const handleApplyRecommendedPlayers = async () => {
+    if (recommendedPlayers.length === 0) return;
+
+    const emptyWaitCourt = courts
+      .filter(c => c.type === 'wait' && !c.start_time)
+      .sort((a, b) => a.order_idx - b.order_idx)
+      .find(c => players.filter(p => p.status === c.id).length === 0);
+
+    if (!emptyWaitCourt) {
+      setIsRecommendOpen(false);
+      return showPopup('alert', '빈 대기 코트 없음', '현재 비어 있는 대기 코트가 없습니다.\n대기 코트를 추가하거나 비운 뒤 다시 시도해주세요.');
+    }
+
+    const targetIds = new Set(recommendedPlayers.map(p => p.id));
+    pushUndoSnapshot(`추천 4인 배정 (${emptyWaitCourt.title})`);
+    const previousPlayers = [...players];
+
+    const updatedPlayers = players.map(p =>
+      targetIds.has(p.id) ? { ...p, status: emptyWaitCourt.id } : p
+    );
+
+    setPlayers(updatedPlayers);
+    setSelectedPlayerId(null);
+    setIsRecommendOpen(false);
+
+    const changed = updatedPlayers.filter((p, i) => p.status !== players[i].status);
+    if (changed.length > 0) {
+      const { error } = await supabase.from('players').upsert(changed);
+      if (error) {
+        setPlayers(previousPlayers);
+        showPopup('alert', '오류', '추천 인원 배정 저장에 실패했습니다. 네트워크를 확인해주세요.');
+      }
+    }
+  };
+
+  // 실행 취소 스냅샷 저장 (최대 15단계)
+  const pushUndoSnapshot = (label: string) => {
+    setUndoStack(prev => [
+      ...prev.slice(-14),
+      {
+        label,
+        players: players.map(p => ({ ...p })),
+        courts: courts.map(c => ({ ...c })),
+        pairCounts: JSON.parse(JSON.stringify(pairCounts)),
+      },
+    ]);
+  };
+
+  // 실행 취소(Undo) 실행 함수
+  const handleUndo = async () => {
+    if (undoStack.length === 0 || isUndoing || isSubmitting) return;
+    if (courts.some(c => c.start_time)) {
+      return showPopup('alert', '실행 취소 불가', '현재 진행 중인 경기가 있어 실행 취소할 수 없습니다.\n경기를 먼저 종료하거나 초기화해주세요.');
+    }
+
+    const targetSnapshot = undoStack[undoStack.length - 1];
+    const currentPlayersBackup = players.map(p => ({ ...p }));
+    const currentCourtsBackup = courts.map(c => ({ ...c }));
+    const currentPairCountsBackup = JSON.parse(JSON.stringify(pairCounts));
+
+    setIsUndoing(true);
+    isUndoingRef.current = true;
+    setUndoStack(prev => prev.slice(0, -1));
+    setSelectedPlayerId(null);
+
+    // 화면 즉시 복구
+    setPlayers(targetSnapshot.players);
+    setCourts(targetSnapshot.courts);
+    setPairCounts(targetSnapshot.pairCounts);
+
+    try {
+      // 1. courts 동기화
+      const prevCourtIds = new Set(currentCourtsBackup.map(c => c.id));
+      const targetCourtIds = new Set(targetSnapshot.courts.map(c => c.id));
+      const addedCourtIds = [...prevCourtIds].filter(id => !targetCourtIds.has(id));
+
+      if (addedCourtIds.length > 0) {
+        const { error: delCourtErr } = await supabase.from('courts').delete().in('id', addedCourtIds);
+        if (delCourtErr) throw delCourtErr;
+      }
+      if (targetSnapshot.courts.length > 0) {
+        const { error: upsertCourtErr } = await supabase.from('courts').upsert(targetSnapshot.courts);
+        if (upsertCourtErr) throw upsertCourtErr;
+      }
+
+      // 2. players 동기화
+      const prevPlayerIds = new Set(currentPlayersBackup.map(p => p.id));
+      const targetPlayerIds = new Set(targetSnapshot.players.map(p => p.id));
+      const addedPlayerIds = [...prevPlayerIds].filter(id => !targetPlayerIds.has(id));
+
+      if (addedPlayerIds.length > 0) {
+        const { error: delPlayerErr } = await supabase.from('players').delete().in('id', addedPlayerIds);
+        if (delPlayerErr) throw delPlayerErr;
+      }
+      if (targetSnapshot.players.length > 0) {
+        const { error: upsertPlayerErr } = await supabase.from('players').upsert(targetSnapshot.players);
+        if (upsertPlayerErr) throw upsertPlayerErr;
+      }
+
+      await fetchPlayers();
+      await fetchCourts();
+    } catch (error) {
+      console.error('실행 취소 실패:', error);
+      setPlayers(currentPlayersBackup);
+      setCourts(currentCourtsBackup);
+      setPairCounts(currentPairCountsBackup);
+      showPopup('alert', '실행 취소 오류', '이전 상태로 되돌리는 중 오류가 발생했습니다.');
+    } finally {
+      setIsUndoing(false);
+      setTimeout(() => {
+        isUndoingRef.current = false;
+      }, 300);
+    }
+  };
+
   // 1초마다 실시간 시간 갱신
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
@@ -97,10 +318,14 @@ export default function AdminCourtsPage() {
     fetchDbMembers();
     
     const playersubscription = supabase.channel('players_channel')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'players' }, () => { fetchPlayers(); }).subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'players' }, () => {
+        if (!isUndoingRef.current) fetchPlayers();
+      }).subscribe();
 
     const courtSubscription = supabase.channel('courts_channel')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'courts' }, () => { fetchCourts(); }).subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'courts' }, () => {
+        if (!isUndoingRef.current) fetchCourts();
+      }).subscribe();
 
     return () => { supabase.removeChannel(playersubscription); supabase.removeChannel(courtSubscription); };
   }, []);
@@ -182,6 +407,7 @@ export default function AdminCourtsPage() {
     const maxOrder = Math.max(...courts.map(c => c.order_idx || 0), 0);
     const newCourt: Court = { id: newCourtId, title: newCourtTitle, type: 'game', order_idx: maxOrder + 1, start_time: null };
 
+    pushUndoSnapshot('게임 코트 추가');
     const previousCourts = [...courts]; // 백업
     setCourts([...courts, newCourt]); // 화면 선반영
 
@@ -198,12 +424,12 @@ export default function AdminCourtsPage() {
       return showPopup('alert', '알림', '대기 코트는 최대 8개까지만 추가할 수 있습니다.');
     }
 
-    const newIndex = waitCourts.length + 1;
     const newCourtId = `wait-${Date.now()}`;
-    const newCourtTitle = `대기 ${newIndex}`;
+    const newCourtTitle = '대기';
     const maxOrder = Math.max(...courts.map(c => c.order_idx || 0), 0);
     const newCourt: Court = { id: newCourtId, title: newCourtTitle, type: 'wait', order_idx: maxOrder + 1, start_time: null };
 
+    pushUndoSnapshot('대기 코트 추가');
     const previousCourts = [...courts];
     setCourts([...courts, newCourt]);
 
@@ -246,6 +472,7 @@ export default function AdminCourtsPage() {
       return showPopup('alert', '알림', `해당 코트에 선수가 ${playersInCourt.length}명 배정되어 있어 삭제할 수 없습니다. (먼저 코트를 비워주세요)`);
     }
 
+    pushUndoSnapshot('코트 삭제');
     const previousCourts = [...courts]; // 백업
     setCourts(courts.filter(c => c.id !== courtId)); // 화면 선반영
 
@@ -269,6 +496,7 @@ export default function AdminCourtsPage() {
     const addNewPlayer = async () => {
       const newPlayer: Player = { id: Date.now().toString(), name: name.trim(), age, gender, grade, count: 0, status: 'lobby', role: 'guest'};
       
+      pushUndoSnapshot('게스트 등록');
       const previousPlayers = [...players]; // 백업
       setPlayers(prev => [...prev, newPlayer]); // 화면 선반영
       setName(''); setAge(''); nameInputRef.current?.focus();
@@ -297,6 +525,7 @@ export default function AdminCourtsPage() {
       name: member.name, age: member.age, gender: member.gender, grade: member.grade, count: 0, status: 'lobby', role: member.role
     };
     
+    pushUndoSnapshot('회원 불러오기');
     const previousPlayers = [...players]; // 백업
     setPlayers(prev => [...prev, newPlayer]); // 화면 선반영
     
@@ -309,6 +538,7 @@ export default function AdminCourtsPage() {
 
   // [Rollback 추가] 참석 취소 (완전 삭제) 통합 함수
   const executeDelete = async (id: string) => {
+    pushUndoSnapshot('선수 삭제');
     const previousPlayers = [...players]; // 백업
     setPlayers(players.filter(p => p.id !== id)); // 화면 선반영
     
@@ -354,6 +584,7 @@ export default function AdminCourtsPage() {
       return showPopup('alert', '배정 불가', '최대 4명입니다.');
     }
 
+    pushUndoSnapshot('선수 이동(드래그)');
     const previousPlayers = [...players]; // 백업
     setPlayers(players.map(p => p.id === playerId ? { ...p, status: targetSlotId } : p)); // 화면 선반영
     
@@ -384,6 +615,7 @@ export default function AdminCourtsPage() {
       showPopup('alert', '배정 불가', '최대 4명입니다.'); setSelectedPlayerId(null); return;
     }
     
+    pushUndoSnapshot('선수 이동(클릭)');
     const previousPlayers = [...players]; // 백업
     setPlayers(players.map(p => p.id === playerId ? { ...p, status: targetSlotId } : p)); // 화면 선반영
     setSelectedPlayerId(null); 
@@ -404,6 +636,7 @@ export default function AdminCourtsPage() {
     if (targetCourt?.start_time) return showPopup('alert', '이동 불가', '현재 경기가 진행 중인 코트로는 이동할 수 없습니다.');
     if (playersInTarget.length + playersToMove.length > 4) return showPopup('alert', '이동 불가', '코트 정원(4명)을 초과하여 이동할 수 없습니다. (먼저 코트를 비워주세요)');
 
+    pushUndoSnapshot('대기 코트 단체 이동');
     const previousPlayers = [...players];
     
     const updatedPlayers = players.map(p => {
@@ -440,6 +673,7 @@ export default function AdminCourtsPage() {
 
   // [Rollback 추가] 초기화 (선수들 로비로 튕겨내기)
   const resetSlot = async (slotId: string) => {
+    pushUndoSnapshot('코트 초기화');
     const previousPlayers = [...players];
     const previousCourts = [...courts];
     
@@ -491,6 +725,7 @@ export default function AdminCourtsPage() {
     isFinishingRef.current[slotId] = true;
     setProcessingCourtId(slotId);
 
+    pushUndoSnapshot('경기 종료');
     const previousCourts = [...courts];
     const previousPlayers = [...players];
     const previousPairCounts = { ...pairCounts };
@@ -625,6 +860,7 @@ export default function AdminCourtsPage() {
           await supabase.from('players').delete().neq("id", '0');
           setPlayers([]);
           setPairCounts({});
+          setUndoStack([]);
           localStorage.removeItem('todayPairCounts');
           
           showPopup('alert', '마감 완료', '성공적으로 데이터 전송 및 마감이 완료되었습니다.\n이제 이동하셔도 됩니다.');
@@ -664,9 +900,22 @@ export default function AdminCourtsPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0 || isUndoing}
+            title={undoStack.length > 0 ? `되돌리기: ${undoStack[undoStack.length - 1].label}` : '되돌릴 작업 없음'}
+            className={`h-8 px-3.5 text-xs font-bold rounded-lg border transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              undoStack.length === 0 || isUndoing
+                ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50 shadow-xs active:scale-95 cursor-pointer'
+            }`}
+          >
+            ↩ 실행 취소 {undoStack.length > 0 ? `(${undoStack.length})` : ''}
+          </button>
           <button 
             onClick={() => setIsAddModalOpen(true)} 
-            className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition-all flex items-center gap-1.5 active:scale-95"
+            className="h-8 px-3.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition-all flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-95 cursor-pointer"
           >
             + 코트 추가
           </button>
@@ -684,6 +933,7 @@ export default function AdminCourtsPage() {
           handleDelete={handleDelete} handleDragOver={handleDragOver}
           handleDrop={handleDrop} handleSlotClick={handleSlotClick}
           onOpenMemberPopup={() => setIsMemberPopupOpen(true)}
+          onOpenRecommendPopup={handleOpenRecommendPopup}
           now={now}
         />
         
@@ -921,6 +1171,66 @@ export default function AdminCourtsPage() {
         </div>
       )}
       
+      {isRecommendOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-[100] p-4"
+          onClick={() => setIsRecommendOpen(false)}
+        >
+          <div
+            className="bg-white rounded-lg shadow-xl border border-slate-200 w-full max-w-sm overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-800">추천 매칭 (4명)</h3>
+              <button
+                type="button"
+                onClick={() => setIsRecommendOpen(false)}
+                className="text-slate-400 hover:text-slate-600 text-xs font-bold px-1.5 py-0.5 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2">
+              {recommendedPlayers.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between px-3 py-2 rounded-md bg-slate-50 border border-slate-100 text-xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-400">{idx + 1}</span>
+                    <span className="font-bold text-slate-800">{p.name}</span>
+                    {p.role === 'guest' && (
+                      <span className="bg-emerald-100 text-emerald-700 text-[10px] font-bold px-1.5 py-0.5 rounded">G</span>
+                    )}
+                  </div>
+                  <span className="text-slate-500 font-medium">
+                    {p.gender} · {p.grade}조 · {p.count}게임
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsRecommendOpen(false)}
+                className="px-3 py-1.5 text-xs font-bold text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-100 cursor-pointer"
+              >
+                닫기
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyRecommendedPlayers}
+                className="px-3.5 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-md cursor-pointer"
+              >
+                적용
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 전체 화면 로딩 오버레이 */}
       {isSubmitting && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] flex flex-col items-center justify-center">

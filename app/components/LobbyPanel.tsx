@@ -25,13 +25,14 @@ interface LobbyPanelProps {
   handleDrop: (e: DragEvent<HTMLDivElement>, targetSlotId: string) => void;
   handleSlotClick: (targetSlotId: string) => void;
   onOpenMemberPopup?: () => void;
+  onOpenRecommendPopup?: () => void;
   now?: number; // 부모 컴포넌트(AdminCourtsPage)에서 1초마다 갱신되는 현재 시간을 받아옴
 }
 
 export default function LobbyPanel({
   isRegOpen, setIsRegOpen, name, setName, age, setAge, gender, setGender, grade, setGrade,
   nameInputRef, handleRegister, players, selectedPlayerId, handleDragStart, handlePlayerClick,
-  handleDelete, handleDragOver, handleDrop, handleSlotClick, onOpenMemberPopup, now = Date.now(),
+  handleDelete, handleDragOver, handleDrop, handleSlotClick, onOpenMemberPopup, onOpenRecommendPopup,now = Date.now(),
 }: LobbyPanelProps) {
 
   const [sortMode, setSortMode] = useState<'count' | 'time' | 'name'>('count'); // 정렬 방식 상태 관리
@@ -123,6 +124,19 @@ export default function LobbyPanel({
                 </>
               )}
             </div>
+            
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onOpenRecommendPopup) onOpenRecommendPopup();
+              }}
+              className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold bg-amber-50 text-amber-600 border border-amber-200 hover:bg-amber-100 transition-colors shadow-2xs cursor-pointer"
+              title="추천 매칭"
+              aria-label="추천 매칭"
+            >
+              ⭐
+            </button>
 
             <button 
               onClick={(e) => { 
