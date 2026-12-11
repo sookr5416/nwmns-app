@@ -627,41 +627,59 @@ export default function AdminCourtsPage() {
     }
   };
 
-  // [추가 기능] 대기 코트 선수들을 특정 게임 코트로 단체 이동 & 대기 순번 자동 당기기
+  // 대기 코트 선수들을 특정 게임 코트로 단체 이동 & 대기 순번 자동 당기기
   const handleMoveTeam = async (fromSlotId: string, toSlotId: string) => {
     const targetCourt = courts.find(c => c.id === toSlotId);
     const playersToMove = players.filter(p => p.status === fromSlotId);
     const playersInTarget = players.filter(p => p.status === toSlotId);
 
-    if (targetCourt?.start_time) return showPopup('alert', '이동 불가', '현재 경기가 진행 중인 코트로는 이동할 수 없습니다.');
-    if (playersInTarget.length + playersToMove.length > 4) return showPopup('alert', '이동 불가', '코트 정원(4명)을 초과하여 이동할 수 없습니다. (먼저 코트를 비워주세요)');
+    if (targetCourt?.start_time) {
+      return showPopup('alert', '이동 불가', '현재 경기가 진행 중인 코트로는 이동할 수 없습니다.');
+    }
+    if (playersInTarget.length + playersToMove.length > 4) {
+      return showPopup('alert', '이동 불가', '코트 정원(4명)을 초과하여 이동할 수 없습니다. (먼저 코트를 비워주세요)');
+    }
+
+    const orderedWaitCourts = courts
+      .filter(c => c.type === 'wait')
+      .sort((a, b) => a.order_idx - b.order_idx);
+
+    const fromWaitIdx = orderedWaitCourts.findIndex(c => c.id === fromSlotId);
+
+    // 뒷 대기 코트에서 앞 대기 코트로 당길 인원 매핑 (실제 존재하는 wait 코트 id만 사용)
+    const shiftTargetByPlayerId = new Map<string, string>();
+    if (fromWaitIdx !== -1) {
+      for (let i = fromWaitIdx + 1; i < orderedWaitCourts.length; i++) {
+        const prevWaitCourt = orderedWaitCourts[i - 1];
+        const currWaitCourt = orderedWaitCourts[i];
+        if (!prevWaitCourt || prevWaitCourt.start_time) continue;
+
+        players
+          .filter(p => p.status === currWaitCourt.id)
+          .forEach(p => {
+            shiftTargetByPlayerId.set(p.id, prevWaitCourt.id);
+          });
+      }
+    }
 
     pushUndoSnapshot('대기 코트 단체 이동');
     const previousPlayers = [...players];
-    
+
     const updatedPlayers = players.map(p => {
-      // 1. 선택한 대기 코트 인원은 타겟 게임 코트로 이동
-      if (p.status === fromSlotId) return { ...p, status: toSlotId };
-      
-      // 2. 대기 코트에서 이동한 경우, 뒷 번호 대기 코트 인원들을 앞으로 당기기
-      if (fromSlotId.startsWith('wait-')) {
-        const fromIdx = parseInt(fromSlotId.replace('wait-', ''));
-        if (p.status.startsWith('wait-')) {
-          const pIdx = parseInt(p.status.replace('wait-', ''));
-          // 빠져나간 코트보다 뒷 번호 코트라면, 번호를 -1 해서 당겨줌
-          if (pIdx > fromIdx) {
-            return { ...p, status: `wait-${pIdx - 1}` };
-          }
-        }
+      if (p.status === fromSlotId) {
+        return { ...p, status: toSlotId };
+      }
+      const nextWaitId = shiftTargetByPlayerId.get(p.id);
+      if (nextWaitId) {
+        return { ...p, status: nextWaitId };
       }
       return p;
     });
 
     setPlayers(updatedPlayers);
+    setSelectedPlayerId(null);
 
-    // 변경된 모든 플레이어 목록 추출 (이동한 팀 + 당겨진 팀 모두)
     const changed = updatedPlayers.filter((p, i) => p.status !== players[i].status);
-    
     if (changed.length > 0) {
       const { error } = await supabase.from('players').upsert(changed);
       if (error) {

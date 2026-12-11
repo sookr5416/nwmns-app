@@ -11,13 +11,7 @@ export default function UserHomePage() {
   const [players, setPlayers] = useState<Player[]>([]);
   const [courts, setCourts] = useState<Court[]>([]);
   const [now, setNow] = useState(Date.now());
-
-  // 로그인 팝업 상태 관리
-  const [showLoginModal, setShowLoginModal] = useState(false);
-  const [adminId, setAdminId] = useState('');
-  const [adminPw, setAdminPw] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [searchPlayerName, setSearchPlayerName] = useState('');
 
   // 타이머
   useEffect(() => {
@@ -63,7 +57,7 @@ export default function UserHomePage() {
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    setIsLoading(true); // 통신 시작 시 로딩 켜기
+    setIsLoading(true);
 
     try {
       const response = await fetch('/api/admin/login', {
@@ -85,13 +79,47 @@ export default function UserHomePage() {
     } catch (err) {
       setLoginError('서버 통신에 실패했습니다.');
     } finally {
-      setIsLoading(false); // 성공/실패 여부와 상관없이 통신 종료 시 로딩 끄기
+      setIsLoading(false);
     }
   };
 
+  // 로그인 팝업 상태 관리
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [adminId, setAdminId] = useState('');
+  const [adminPw, setAdminPw] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
   return (
     <div className="flex flex-col h-screen w-screen bg-slate-50 text-slate-800 font-sans overflow-hidden relative">
-      
+      {/* 상단 내 이름 검색 바 */}
+      <div className="bg-white border-b border-slate-200 px-4 py-2.5 md:px-8 shrink-0 shadow-2xs z-10">
+        <div className="max-w-7xl mx-auto flex items-center">
+          <div className="relative w-full sm:w-64">
+            <input
+              type="text"
+              value={searchPlayerName}
+              onChange={(e) => setSearchPlayerName(e.target.value)}
+              placeholder="내 이름 검색..."
+              className="w-full pl-9 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs md:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            <svg className="w-4 h-4 text-slate-400 absolute left-3 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            {searchPlayerName && (
+              <button
+                type="button"
+                onClick={() => setSearchPlayerName('')}
+                className="absolute right-2.5 top-1.5 text-slate-400 hover:text-slate-600 text-xs font-bold cursor-pointer"
+                aria-label="검색어 지우기"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* 우측 하단 관리자 모드 접속 버튼 */}
       <button
         onClick={() => {
@@ -110,7 +138,9 @@ export default function UserHomePage() {
         viewMode="user" 
         courts={courts} 
         players={players} 
-        formatTime={formatTime} 
+        formatTime={formatTime}
+        now={now}
+        searchPlayerName={searchPlayerName}
       />
 
       {/* 로그인 팝업 모달 */}
@@ -133,7 +163,7 @@ export default function UserHomePage() {
                 <input 
                   type="text" 
                   value={adminId}
-                  disabled={isLoading} // 로딩 중 입력 방지
+                  disabled={isLoading}
                   onChange={(e) => {
                     setAdminId(e.target.value);
                     setLoginError('');
@@ -149,7 +179,7 @@ export default function UserHomePage() {
                 <input 
                   type="password" 
                   value={adminPw}
-                  disabled={isLoading} // 로딩 중 입력 방지
+                  disabled={isLoading}
                   onChange={(e) => {
                     setAdminPw(e.target.value);
                     setLoginError('');
@@ -164,7 +194,6 @@ export default function UserHomePage() {
                 )}
               </div>
               
-              {/* ▼ 로딩 스피너가 적용된 접속 버튼 */}
               <button 
                 type="submit" 
                 disabled={isLoading}
@@ -190,7 +219,6 @@ export default function UserHomePage() {
           </div>
         </div>
       )}
-
     </div>
   );
 }
