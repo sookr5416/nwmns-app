@@ -486,15 +486,24 @@ export default function AdminCourtsPage() {
   // [Rollback 추가] 게스트 신규 등록
   const handleRegister = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!name.trim() || !age.trim()) return showPopup('alert', '입력 오류', '이름과 출생년도를 입력해주세요.');
+    if (!name.trim()) return showPopup('alert', '입력 오류', '이름을 입력해주세요.');
     
-    const isAlreadyInPlayers = players.some(p => p.name.trim() === name.trim() && String(p.age) === String(age) && p.gender === gender);
+    const isAlreadyInPlayers = players.some(p => p.name.trim() === name.trim() && p.gender === gender);
     if (isAlreadyInPlayers) return showPopup('alert', '중복 등록', '이미 현장에 등록된 선수입니다.');
 
     const isExistingMember = dbMembers.some(m => m.name.trim() === name.trim() && m.gender === gender);
 
     const addNewPlayer = async () => {
-      const newPlayer: Player = { id: Date.now().toString(), name: name.trim(), age, gender, grade, count: 0, status: 'lobby', role: 'guest'};
+      const newPlayer: Player = {
+        id: Date.now().toString(),
+        name: name.trim(),
+        age: age.trim() || '1',
+        gender,
+        grade,
+        count: 0,
+        status: 'lobby',
+        role: 'guest',
+      };
       
       pushUndoSnapshot('게스트 등록');
       const previousPlayers = [...players]; // 백업
@@ -627,7 +636,7 @@ export default function AdminCourtsPage() {
     }
   };
 
-  // 대기 코트 선수들을 특정 게임 코트로 단체 이동 & 대기 순번 자동 당기기
+  // 대기 코트 선수들을 특정 게임 코트로 단체 이동 & 앞 대기 코트가 비어 있을 때만 순번 당기기
   const handleMoveTeam = async (fromSlotId: string, toSlotId: string) => {
     const targetCourt = courts.find(c => c.id === toSlotId);
     const playersToMove = players.filter(p => p.status === fromSlotId);
@@ -646,19 +655,34 @@ export default function AdminCourtsPage() {
 
     const fromWaitIdx = orderedWaitCourts.findIndex(c => c.id === fromSlotId);
 
-    // 뒷 대기 코트에서 앞 대기 코트로 당길 인원 매핑 (실제 존재하는 wait 코트 id만 사용)
+    const willBeEmpty = new Map<string, boolean>();
+    orderedWaitCourts.forEach(c => {
+      if (c.id === fromSlotId) {
+        willBeEmpty.set(c.id, true);
+      } else {
+        willBeEmpty.set(c.id, players.filter(p => p.status === c.id).length === 0);
+      }
+    });
+
     const shiftTargetByPlayerId = new Map<string, string>();
     if (fromWaitIdx !== -1) {
       for (let i = fromWaitIdx + 1; i < orderedWaitCourts.length; i++) {
         const prevWaitCourt = orderedWaitCourts[i - 1];
         const currWaitCourt = orderedWaitCourts[i];
-        if (!prevWaitCourt || prevWaitCourt.start_time) continue;
+        const currPlayers = players.filter(p => p.status === currWaitCourt.id);
 
-        players
-          .filter(p => p.status === currWaitCourt.id)
-          .forEach(p => {
-            shiftTargetByPlayerId.set(p.id, prevWaitCourt.id);
-          });
+        if (currPlayers.length === 0) continue;
+
+        if (!prevWaitCourt || prevWaitCourt.start_time || !willBeEmpty.get(prevWaitCourt.id)) {
+          continue;
+        }
+
+        currPlayers.forEach(p => {
+          shiftTargetByPlayerId.set(p.id, prevWaitCourt.id);
+        });
+
+        willBeEmpty.set(prevWaitCourt.id, false);
+        willBeEmpty.set(currWaitCourt.id, true);
       }
     }
 
