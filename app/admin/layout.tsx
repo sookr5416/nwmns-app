@@ -91,8 +91,11 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   }
 
   const handleLogout = async () => {
-    logActivity('LOGOUT', pathname);
-    await fetch('/api/admin/auth', { method: 'POST' }); // 쿠키 및 DB 무효화
+    await fetch('/api/admin/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: pathname }),
+    });
     router.replace('/');
   };
 
