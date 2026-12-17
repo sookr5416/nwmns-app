@@ -160,6 +160,8 @@ export default function AccessLogsPage() {
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-700 border border-blue-200">회원 복구</span>;
       case 'MEMBER_HARD_DELETE':
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-red-200 text-red-800 border border-red-300">영구 삭제</span>;
+      case 'AUTO_CLOSE':
+        return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-700 border border-orange-200">자동 종료</span>;
       default:
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">{actionType || '접속'}</span>;
     }
@@ -266,6 +268,8 @@ export default function AccessLogsPage() {
               <option disabled>──────────</option>
               <option value="MEMBER_RESTORE">회원 복구</option>
               <option value="MEMBER_HARD_DELETE">영구 삭제</option>
+              <option disabled>──────────</option>
+              <option value="AUTO_CLOSE">자동 종료</option>
             </select>
           </div>
 

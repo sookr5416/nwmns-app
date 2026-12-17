@@ -74,6 +74,9 @@ app/
   globals.css
   layout.tsx
   page.tsx
+docs/
+  CHANGELOG.md
+  README.md
 lib/
   supabase.ts
   supabaseAdmin.ts
@@ -91,53 +94,209 @@ middleware.ts
 next.config.ts
 package.json
 postcss.config.mjs
-README.md
 tsconfig.json
 </directory_structure>
 
 <files>
 This section contains the contents of the repository's files.
 
-<file path="app/api/admin/auth/route.ts">
-import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
+<file path="docs/CHANGELOG.md">
+| 번호 | 날짜 | 구분 | 오류 내용 | 수정 사항 | 수정 파일 | 상태 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | 2026.07.28 | 배포 | - | 초기 버전 배포 | - | 완료 |
+| 2 | 2026.07.28 | 기능 추가 | - | 전체 대기 선수 목록 'X' 버튼 삭제, 전체 인원 수 표시 | `app/page.tsx` | 완료 |
+| 3 | 2026.07.28 | 기능 추가 | - | 모바일 표준화, 전체 대기 선수 클릭 이동 기능 추가, 선수 등록 접기/펼치기 추가 | `app/page.tsx` | 완료 |
+| 4 | 2026.07.28 | 오류 수정 | 코트 종료 시 4명이 아닌 경우에도 종료 가능 | 해당 코트에 4명이 아닌 경우 경기 시작/종료 불가 처리 | `app/page.tsx` | 완료 |
+| 5 | 2026.07.29 | 기능 추가 | - | 구글 시트 데이터 전송, 코트 기본 크기 변경, 코트 이름 실시간 변경 추가 | `app/page.tsx` | 완료 |
+| 6 | 2026.07.29 | UI/UX 개선 | - | 관리자·사용자 화면 명칭 변경, 선수 등록 패널 크기 변경 | `app/page.tsx` | 완료 |
+| 7 | 2026.07.29 | 기능 추가 | - | 레슨 코트 추가(인원 제한 없음, 사용자 모드 미노출) | `app/page.tsx` | 완료 |
+| 8 | 2026.07.29 | 기능 추가 | - | 경기 시간 타이머 및 경기 시작 버튼 생성 | `app/page.tsx` | 완료 |
+| 9 | 2026.07.29 | 배포 | - | `app/page.tsx` 화면 코드 컴포넌트 세분화 | `app/page.tsx`, `app/components/AdminSidebar.tsx`, `app/components/CourtSection.tsx`, `app/types/index.ts` | 완료 |
+| 10 | 2026.07.29 | 오류 수정 | 게임 중인 코트가 있어도 종료/전송 버튼 실행 가능 | 진행 중인 경기가 있을 때 버튼 비활성화 제어 추가 | `app/page.tsx` | 완료 |
+| 11 | 2026.07.29 | 배포 | - | 주요 코드 주석 추가 | `app/page.tsx`, `app/components/AdminSidebar.tsx`, `app/components/CourtSection.tsx`, `app/types/index.ts` | 완료 |
+| 12 | 2026.07.30 | 기능 추가 | - | 관리자 메뉴 추가(회원 명단 관리, 정모 일정 관리, 회원별 출석 관리) | `app/admin/attendance/page.tsx`, `app/admin/courts/page.tsx`, `app/admin/member-attendance/page.tsx`, `app/admin/members/page.tsx`, `app/components/CourtSection.tsx`, `app/components/CustomPopup.tsx`, `app/components/LobbyPanel.tsx`, `app/page.tsx` | 완료 |
+| 13 | 2026.07.31 | 기능 추가 | - | 관리자 모드 진입 버튼 생성 | `app/components/LobbyPanel.tsx`, `app/page.tsx` | 완료 |
+| 14 | 2026.07.31 | 오류 수정 | 관리자 페이지 URL 직접 접근 시 진입 가능 | 세션 검사 로직 추가 | `app/admin/layout.tsx`, `app/page.tsx` | 완료 |
+| 15 | 2026.08.03 | 오류 수정 | 모임 참석 테이블 특정 컬럼 `null` 처리 현상 | 저장/처리 로직 순서 변경 | `app/admin/attendance/page.tsx` | 완료 |
+| 16 | 2026.08.04 | 기능 추가 | - | 선수 마지막 경기 시간 파악, 회원 급수 수정, 정모 장소·시간·비고 수정 추가 | `app/admin/attendance/page.tsx`, `app/admin/courts/page.tsx`, `app/admin/member-attendance/page.tsx`, `app/admin/members/page.tsx`, `app/components/CourtSection.tsx`, `app/components/LobbyPanel.tsx`, `app/types/index.ts` | 완료 |
+| 17 | 2026.08.04 | 기능 추가 | - | 3경기 이상 같이 뛴 선수 표시, 정모 삭제 시 연관 테이블 삭제, 종료 코트 추가 | `app/admin/attendance/page.tsx`, `app/admin/courts/page.tsx`, `app/components/CourtSection.tsx` | 완료 |
+| 18 | 2026.08.04 | 기능 추가 | - | 팝업 첫 포커스 '확인' 버튼 지정, 전체 대기 선수 정렬 순서 버튼 추가 | `app/admin/attendance/page.tsx`, `app/admin/courts/page.tsx`, `app/admin/layout.tsx`, `app/admin/member-attendance/page.tsx`, `app/admin/members/page.tsx`, `app/components/CustomPopup.tsx`, `app/components/LobbyPanel.tsx`, `app/page.tsx` | 완료 |
+| 19 | 2026.08.04 | 배포 | - | 디자인 통일화 및 회원 명단 수정/삭제 기능 반영 | `app/admin/attendance/page.tsx`, `app/admin/courts/page.tsx`, `app/admin/member-attendance/page.tsx` | 완료 |
+| 20 | 2026.08.04 | 오류 수정 | 오늘의 정모 종료 시 중간 이탈 가능, 3회 이상 같이 뛴 선수 중복 표시 오류 | 비동기 처리 보완 및 중복 표시 로직 수정 | `app/admin/courts/page.tsx`, `app/components/CourtSection.tsx`, `app/components/LobbyPanel.tsx` | 완료 |
+| 21 | 2026.08.05 | 기능 추가 | - | 종료 코트 사용자 모드 비노출, 회원 삭제 시 비활성화(`del_type`) 보관 및 조회 쿼리 수정, 삭제 사유 컬럼 추가, 모임장·운영진 삭제 버튼 비활성화 | `app/admin/courts/page.tsx`, `app/admin/layout.tsx`, `app/admin/member-attendance/page.tsx`, `app/admin/members/page.tsx`, `app/components/CourtSection.tsx` | 완료 |
+| 22 | 2026.08.06 | 기능 추가 | - | 회원별 출석 관리 월간 참여 기록 팝업 추가 | `app/admin/attendance/page.tsx`, `app/admin/member-attendance/page.tsx` | 완료 |
+| 23 | 2026.08.06 | 기능 추가 | - | 회원 등록 시 탈퇴자 명단 확인 후 재가입/복구 또는 신규 가입 처리 추가 | `app/admin/member-attendance/page.tsx`, `app/admin/members/page.tsx` | 완료 |
+| 24 | 2026.08.06 | UI/UX 개선 | - | 게스트 뱃지 스타일 개선 | `app/admin/attendance/page.tsx` | 완료 |
+| 25 | 2026.08.18 | 기능 추가 | - | 회원별 출석 참석 횟수 기준 검색 유동화 | `app/admin/member-attendance/page.tsx` | 완료 |
+| 26 | 2026.08.18 | 기능 추가 | - | 회원 명단·회원별 출석 비고 컬럼 및 검색 조건 추가 | `app/admin/member-attendance/page.tsx`, `app/admin/members/page.tsx` | 완료 |
+| 27 | 2026.08.20 | 기능 추가 | - | 코트 화면 네트워크 오류 대비 롤백 처리, 회원 삭제 시 즉시 물리 삭제 대신 비활성화 분기 | `app/admin/courts/page.tsx`, `app/admin/members/page.tsx` | 완료 |
+| 28 | 2026.08.20 | 기능 수정 | - | 경기 종료 시 자동 이동 제거 및 대기 코트 이동 버튼 추가, 모바일 한 줄 2코트 배치 | `app/admin/courts/page.tsx`, `app/components/CourtSection.tsx` | 완료 |
+| 29 | 2026.08.20 | 오류 수정 | 사이트 이탈 시 중복 매칭 체크 데이터 손실 | 로컬 스토리지 저장 연동으로 변경 | `app/admin/courts/page.tsx`, `app/components/CourtSection.tsx` | 완료 |
+| 30 | 2026.08.20 | 기능 추가 | - | 로그인 시 세션 토큰 발급 및 검증 흐름 추가 | `app/admin/layout.tsx`, `app/page.tsx`, `app/api/admin/login/route.ts`, `app/api/admin/auth/route.ts` | 완료 |
+| 31 | 2026.09.02 | 기능 추가 | - | 탈퇴 회원 복구 시 가입일자 지정 기능 추가, 회원별 출석 CSV(엑셀) 다운로드 추가 | `app/admin/member-attendance/page.tsx`, `app/admin/member-delete/page.tsx` | 완료 |
+| 32 | 2026.10.20 | 오류 수정 | 회원 등록 시 가입 일자 `00:00:00` 고정으로 정렬 순서 어긋남 | 가입 일자 시각을 현재 시각 기준으로 저장하도록 변경 | `app/admin/members/page.tsx` | 완료 |
+| 33 | 2026.10.27 | UI/UX 개선 | - | 테이블·그리드 너비 고정으로 레이아웃 흔들림 개선 | 관리자 페이지 전반 | 완료 |
+| 34 | 2026.10.27 | 기능 추가 | - | `bcryptjs` 기반 관리자 비밀번호 암호화 적용 | `package.json`, `package-lock.json`, `app/api/admin/login/route.ts` | 완료 |
+| 35 | 2026.11.05 | 기능 추가 | 게임 코트만 추가 가능 | 게임 코트·대기 코트 선택 팝업 추가 | `app/admin/courts/page.tsx`, `app/components/CourtSection.tsx` | 완료 |
+| 36 | 2026.11.05 | 기능 추가 | - | 관리자 접속 및 활동 로그 관리 페이지 및 기록 API 추가 | `app/admin/access-logs/page.tsx`, `app/api/admin/log/route.ts`, `app/components/AdminActivityTracker.tsx` | 완료 |
+| 37 | 2026.11.06 | 기능 추가 | - | 회원·정모·탈퇴 복구/영구삭제 활동 로그 및 로그인 보안 강화 추가 | `middleware.ts`, `app/api/admin/login/route.ts`, `app/admin/members/page.tsx`, `app/admin/attendance/page.tsx`, `app/admin/member-delete/page.tsx` | 완료 |
+| 38 | 2026.11.17 | 기능 추가 | - | 페이지네이션 10단위 블록 표시, 운영진 권한 부여/해제 로그 기록 추가 | `app/admin/access-logs/page.tsx`, `app/admin/attendance/page.tsx`, `app/admin/member-attendance/page.tsx`, `app/admin/member-delete/page.tsx`, `app/admin/members/page.tsx` | 완료 |
+| 39 | 2026.11.24 | 오류 수정 | 회원 출석 상세 보기 팝업 미호출 현상 | 팝업 상태 및 달력 렌더링 로직 수정 | `app/admin/member-attendance/page.tsx` | 완료 |
+| 40 | 2026.12.08 | 기능 추가 | - | 자주 찾는 회원 즐겨찾기 기능 추가 및 로그 추적 로직 정비 | `app/admin/access-logs/page.tsx`, `app/admin/courts/page.tsx`, `app/admin/members/page.tsx`, `app/admin/layout.tsx`, `app/api/admin/log/route.ts`, `app/components/AdminActivityTracker.tsx` | 완료 |
+| 41 | 2026.12.11 | 기능 추가 | - | 실행 취소(Undo) 스택 및 4인 추천 매칭 팝업·자동 배정 추가 | `app/admin/courts/page.tsx`, `app/components/LobbyPanel.tsx` | 완료 |
+| 42 | 2026.12.11 | 기능 추가 | - | 경기 15/20분 경과 강조 표시 및 사용자 화면 선수 검색 하이라이트 추가 | `app/page.tsx`, `app/components/CourtSection.tsx` | 완료 |
+| 43 | 2026.12.11 | 기능 수정 | - | 회원 명단 테이블 행에서 바로 삭제 실행 가능하도록 버튼 배치 변경 | `app/admin/members/page.tsx` | 완료 |
+| 44 | 2026.12.16 | 기능 수정 | - | 게스트 현장 등록 시 생년월일 입력칸 및 필수 검증 제거 | `app/admin/courts/page.tsx`, `app/components/LobbyPanel.tsx` | 완료 |
+| 45 | 2026.12.17 | 오류 수정 | 로그아웃 시 활동 로그의 `admin_id`가 `UNKNOWN`으로 기록됨 | 로그아웃 API에서 쿠키 삭제 전 `admin_id` 조회 및 `LOGOUT` 로그 선기록으로 순서 변경 | `app/api/admin/auth/route.ts`, `app/admin/layout.tsx` | 완료 |
+| 46 | 2026.12.17 | 오류 수정 | 대기 코트 단체 이동 시 뒷 순번 선수 누락 | `order_idx` 기준 실제 앞 대기 코트 참조 및 빈 코트 조건으로 수정 | `app/admin/courts/page.tsx` | 완료 |
+| 47 | 2026.12.17 | 데이터 정비 | 탈퇴 회원 복구 시 `created_at` 시간 포맷 불일치 | 현재 시각 기준 UTC(`Z`) 포맷으로 통일 및 안내 문구 수정 | `app/admin/member-delete/page.tsx` | 완료 |
+</file>
 
-// 세션 유효성 검증 (GET)
-export async function GET() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('admin_session')?.value;
+<file path="docs/README.md">
+# 🏸 배드민턴 클럽 관리 시스템 (badminton-app)
 
-  if (!token) return NextResponse.json({ isValid: false }, { status: 401 });
+배드민턴 소모임의 **실시간 코트/대기 배정**, **정모 일정 및 출석 기록 관리**, **회원/탈퇴자 명단 관리**, **관리자 보안·활동 로그 추적**을 한 곳에서 운영하는 웹 애플리케이션입니다.
 
-  const { data: adminUser } = await supabaseAdmin
-    .from('admin')
-    .select('admin_id, token_expires_at')
-    .eq('session_token', token)
-    .single();
+---
 
-  if (!adminUser || (adminUser.token_expires_at && new Date(adminUser.token_expires_at) < new Date())) {
-    const response = NextResponse.json({ isValid: false }, { status: 401 });
-    response.cookies.delete('admin_session');
-    return response;
-  }
+## 1. 프로젝트 목적
 
-  return NextResponse.json({ isValid: true, adminId: adminUser.admin_id }, { status: 200 });
-}
+- **현장 운영 자동화**: 정모 현장에서 수기·엑셀로 하던 코트 배정, 대기 순번 관리, 경기 시간 타이머, 게스트 현장 등록을 실시간 웹 화면으로 전환합니다.
+- **공정한 게임 배분**: 누적 게임 수, 마지막 경기 종료 시각(휴식 시간), 급수·성별 밸런스, 중복 파트너 횟수를 고려한 **4인 추천 매칭**으로 편중 없는 게임 운영을 돕습니다.
+- **회원 및 출석 데이터 통합**: 정모 종료(마감) 시 현장 참여 데이터를 기반으로 정회원·게스트 출석을 자동 집계하고, 월별 출석 통계·탈퇴 복구 이력을 체계적으로 관리합니다.
+- **안전한 관리자 운영**: `httpOnly` 쿠키 기반 세션 인증, 미들웨어 접근 차단, 브루트포스 방어, 모든 주요 CRUD 활동 로그 기록을 통해 운영 보안을 강화합니다.
 
-// 로그아웃 처리 (POST)
-export async function POST() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('admin_session')?.value;
+---
 
-  if (token) {
-    await supabaseAdmin.from('admin').update({ session_token: null, token_expires_at: null }).eq('session_token', token);
-  }
+## 2. 기술 스택 (Tech Stack)
 
-  const response = NextResponse.json({ success: true });
-  response.cookies.delete('admin_session');
-  return response;
-}
+| 구분 | 사용 기술 / 버전 | 용도 |
+| :--- | :--- | :--- |
+| **Framework** | Next.js `16.2.12` (App Router) | 풀스택 웹 프레임워크 및 API Route Handlers |
+| **Language** | TypeScript `5` | 정적 타입 정의 (`Player`, `Court` 등) |
+| **UI / Styling** | React `19.2.4`, Tailwind CSS `4` | 반응형 UI 및 컴포넌트 기반 화면 구성 |
+| **Database / Realtime** | Supabase (`@supabase/supabase-js ^2.110.9`) | PostgreSQL 데이터 저장 및 `postgres_changes` 실시간 구독 |
+| **Auth / Security** | `bcryptjs ^3.0.3`, `httpOnly` Cookie, Next.js Middleware | 비밀번호 해시 검증, 세션 토큰 관리, 관리자 경로 보호 |
+
+---
+
+## 3. 프로젝트 디렉토리 구조
+
+```text
+badminton-app/
+├── app/
+│   ├── page.tsx                       # 사용자용 실시간 코트 현황판 & 관리자 로그인 모달
+│   ├── layout.tsx                     # 루트 레이아웃 (Geist 폰트, 글로벌 CSS)
+│   ├── globals.css                    # Tailwind CSS 설정
+│   ├── types/
+│   │   └── index.ts                   # 공통 타입 (Player, Court)
+│   ├── components/
+│   │   ├── CourtSection.tsx           # 코트/대기/레슨/종료 슬롯 보드 (관리자/사용자 공용)
+│   │   ├── LobbyPanel.tsx             # 게스트 현장 등록 폼 & 로비 대기 선수 패널
+│   │   ├── CustomPopup.tsx            # 공통 알림/확인 팝업 모달
+│   │   └── AdminActivityTracker.tsx   # 브라우저 창 닫기(WINDOW_CLOSE) 감지 컴포넌트
+│   ├── admin/
+│   │   ├── layout.tsx                 # 관리자 공통 레이아웃 (세션 검증, 사이드바, 로그아웃)
+│   │   ├── courts/page.tsx            # 코트 및 대기 배정 (드래그&드롭, 실행 취소, 추천 매칭, 정모 마감)
+│   │   ├── members/page.tsx           # 회원 명단 관리 (다중 검색, 즐겨찾기, 등록/수정/삭제)
+│   │   ├── attendance/page.tsx        # 정모 일정 관리 (일정 CRUD, 참석 명단 조회/수정)
+│   │   ├── member-attendance/page.tsx # 회원별 월간 출석 현황 (달력 팝업, CSV 엑셀 다운로드)
+│   │   ├── member-delete/page.tsx     # 탈퇴 회원 관리 (단일/일괄 복구, 영구 삭제)
+│   │   └── access-logs/page.tsx       # 관리자 접속 및 활동 로그 통합 조회
+│   └── api/
+│       └── admin/
+│           ├── login/route.ts         # 관리자 로그인 (bcrypt 검증, 5회 실패 잠금, 쿠키 발급)
+│           ├── auth/route.ts          # 세션 유효성 검증(GET) 및 로그아웃(POST)
+│           └── log/route.ts           # 관리자 활동 로그 기록
+├── lib/
+│   ├── supabase.ts                    # 클라이언트용 Supabase (Anon Key)
+│   └── supabaseAdmin.ts               # 서버 API 전용 Supabase (Service Role Key)
+└── middleware.ts                      # /admin/:path* 경로 미들웨어 보호
+```
+
+---
+
+## 4. 주요 기능 상세
+
+### ① 사용자 화면 (`/`)
+- **실시간 코트 현황**: Supabase Realtime 구독을 통해 게임 코트와 대기 코트 배정 현황을 실시간으로 표시합니다.
+- **경과 시간 알림**: 진행 중인 게임의 타이머를 표시하며, 15분 경과(`15분+`) 및 20분 경과(`교대`) 상태를 색상 배지로 안내합니다.
+- **내 이름 검색**: 검색어 입력 시 코트 내부의 해당 선수 박스만 강조 표시되어 본인 차례를 빠르게 찾을 수 있습니다.
+- **관리자 로그인 진입**: 우측 하단 `⚙️` 버튼을 통해 관리자 로그인 모달을 호출합니다.
+
+### ② 코트 및 대기 배정 (`/admin/courts`)
+- **코트/대기 관리**: 게임 코트·대기 코트 추가 및 삭제(최소 2개 유지, 최대 8개), 코트 이름 실시간 수정.
+- **게스트 현장 등록 & 회원 불러오기**: 게스트는 이름/성별/급수만으로 간편 등록하며, 기존 정회원은 검색 및 즐겨찾기 드로어에서 즉시 로비로 추가합니다.
+- **대기 선수 정렬 및 배정**: 경기 수 오름차순 / 대기 시간 내림차순 / 이름순 정렬, 드래그 앤 드롭 및 클릭 기반 배정.
+- **추천 4인 매칭(`⭐`)**: 대기 상위 풀(최대 10명)에서 성별 균형(남2/여2 우선), 2:2 팀 평균 급수 차이, 중복 파트너 횟수, 누적 경기 수를 계산해 최적 4인 조합을 추천하고 빈 대기 코트에 자동 배정합니다.
+- **대기 코트 단체 이동**: 대기 코트 인원을 게임 코트로 일괄 이동하며, 앞 대기 코트가 비어 있을 때만 뒷 대기 코트 인원을 순차적으로 당깁니다.
+- **실행 취소(Undo)**: 최대 15단계까지 상태 스냅샷을 저장해 코트 추가/삭제, 선수 이동, 추천 배정, 경기 종료 등을 되돌립니다.
+- **경기 타이머 및 정모 마감**: 경기 시작/종료 시 누적 게임 수와 마지막 종료 시각, 중복 파트너 카운트를 갱신합니다. 정모 마감 시 `gatherings`, `attendances`, `guest_attendances`에 자동 기록하고 당일 `players` 데이터를 비웁니다.
+
+### ③ 회원·정모·출석·탈퇴 관리 (`/admin/*`)
+- **회원 명단 관리 (`/admin/members`)**: 이름/생일(월)/성별/급수/가입월/비고/즐겨찾기 다중 검색, 컬럼 정렬, 페이지네이션, 회원 등록·수정·권한(운영진/일반) 변경·즐겨찾기 토글, 삭제(출석 이력이 있으면 `del_type='Y'` 비활성화 처리).
+- **정모 일정 관리 (`/admin/attendance`)**: 정모 일정 등록·수정·삭제, 정모별 참석 정회원/게스트 명단 확인 및 2단 분할 명단 수정 모드.
+- **회원별 출석 관리 (`/admin/member-attendance`)**: 월별 참석 횟수 조회, 지정 횟수 이하 저참석자 필터, 회원별 참석 달력 팝업, 한글 깨짐 방지 BOM 포함 **CSV(엑셀) 다운로드**.
+- **탈퇴 회원 관리 (`/admin/member-delete`)**: 탈퇴자 조회, 단일/체크박스 일괄 복구(재등록 가입일자 지정), 출석 기록 포함 영구 삭제.
+- **로그 관리 (`/admin/access-logs`)**: 로그인/로그아웃/창 닫기/회원·정모 변경 이력 다중 검색, 접속 IP 및 기기 환경, 변경 상세 내역 조회.
+
+---
+
+## 5. 데이터베이스(Supabase) 테이블 구성
+
+| 테이블명 | 주요 역할 및 컬럼 |
+| :--- | :--- |
+| **`players`** | 당일 현장 참여 선수 (`id`, `name`, `age`, `gender`, `grade`, `count`, `status`, `role`, `last_game_end_time`) |
+| **`courts`** | 코트 및 슬롯 정보 (`id`, `title`, `type`[`game`/`wait`/`lesson`/`end`], `order_idx`, `start_time`) |
+| **`members`** | 정회원 마스터 (`id`, `name`, `age`, `gender`, `grade`, `role`, `created_at`, `del_type`, `del_reason`, `att_reason`, `is_favorite`) |
+| **`gatherings`** | 정모 일정 (`id`, `gathering_date`, `location`, `start_time`, `memo`) |
+| **`attendances`** | 정회원 출석 기록 (`id`, `gathering_id`, `member_id`, `attended_date`) |
+| **`guest_attendances`** | 게스트 출석 기록 (`id`, `name`, `age`, `gender`, `grade`, `gathering_id`, `attended_date`) |
+| **`admin`** | 관리자 계정 및 세션 (`admin_id`, `admin_pw`[bcrypt], `session_token`, `token_expires_at`) |
+| **`admin_access_logs`** | 접속·활동 감사 로그 (`id`, `admin_id`, `status`, `action_type`, `path`, `ip_address`, `user_agent`, `failure_reason`, `created_at`) |
+
+---
+
+## 6. 보안 아키텍처
+
+* **1. 미들웨어 1차 접근 차단 (`middleware.ts`)**
+  * 정상 로그인 시 발급되는 `admin_session` 쿠키가 없으면 관리자 페이지(`/admin/:path*`)로 진입할 수 없도록 서버 단계에서 리다이렉트 처리합니다.
+  * 클라이언트 화면이 먼저 렌더링되거나 소스 코드가 불필요하게 전달되는 것을 1차적으로 방지합니다.
+
+* **2. `httpOnly` 쿠키 기반 세션 관리**
+  * 기존 `sessionStorage`는 브라우저 개발자 도구나 악성 스크립트(XSS)를 통해 토큰이 노출·탈취될 수 있다는 단점이 있습니다.
+  * 자바스크립트에서 직접 접근할 수 없는 `httpOnly` 쿠키로 전환해 토큰 노출을 막고, 서버에서 DB 토큰 일치 및 만료 시간(12시간)을 검증합니다.
+
+* **3. 무차별 대입(브루트포스) 및 계정 유추 방어**
+  * 무작위 비밀번호 대입 공격을 막기 위해 5분 내 5회 연속 로그인 실패 시 요청을 차단(`429`)합니다.
+  * 존재하지 않는 아이디에도 더미 해시(`DUMMY_HASH`) 비교를 수행해 응답 시간 차이를 줄입니다.
+
+* **4. 클라이언트 / 서버 Supabase 키 분리**
+  * 기존 클라이언트(`anon`) 키만 사용하면 브라우저에 노출되는 환경 특성상 민감한 정보 보호에 한계가 있습니다.
+  * 관리자 인증·세션 검증·활동 로그 기록 등 권한이 필요한 처리는 서버 전용 키(`SUPABASE_SERVICE_ROLE_KEY`, `supabaseAdmin`)로 분리해 API 라우트 내부에서만 실행합니다.
+
+---
+
+## 7. 환경 변수 설정 (`.env.local`)
+
+실제 키 값은 저장소에 커밋하지 않고 `.env.local`에만 보관합니다.
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+```
+
+---
+
+## 8. 실행 방법
+
+```bash
+npm install
+npm run dev
+```
+
+브라우저에서 `http://localhost:3000`으로 접속합니다.
 </file>
 
 <file path="app/globals.css">
@@ -375,43 +534,91 @@ const config = {
 export default config;
 </file>
 
-<file path="README.md">
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+<file path="app/api/admin/auth/route.ts">
+import { NextResponse } from 'next/server';
+import { cookies, headers } from 'next/headers';
+import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
 
-## Getting Started
+// 세션 유효성 검증 (GET)
+export async function GET() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get('admin_session')?.value;
 
-First, run the development server:
+  if (!token) return NextResponse.json({ isValid: false }, { status: 401 });
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+  const { data: adminUser } = await supabaseAdmin
+    .from('admin')
+    .select('admin_id, token_expires_at')
+    .eq('session_token', token)
+    .single();
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+  if (!adminUser || (adminUser.token_expires_at && new Date(adminUser.token_expires_at) < new Date())) {
+    const response = NextResponse.json({ isValid: false }, { status: 401 });
+    response.cookies.delete('admin_session');
+    return response;
+  }
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+  return NextResponse.json({ isValid: true, adminId: adminUser.admin_id }, { status: 200 });
+}
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+// 로그아웃 처리 (POST)
+export async function POST(request: Request) {
+  const headersList = await headers();
+  const rawIp =
+    headersList.get('x-vercel-forwarded-for') ||
+    headersList.get('x-forwarded-for')?.split(',')[0].trim() ||
+    headersList.get('x-real-ip') ||
+    '127.0.0.1';
+  const ip = rawIp === '::1' || rawIp === '::ffff:127.0.0.1' ? '127.0.0.1' : rawIp;
+  const userAgent = headersList.get('user-agent') || 'unknown';
 
-## Learn More
+  let path: string | null = null;
+  try {
+    const body = await request.json();
+    path = body?.path || null;
+  } catch {
+    // 본문이 비어 있어도 로그아웃은 정상 진행
+  }
 
-To learn more about Next.js, take a look at the following resources:
+  const cookieStore = await cookies();
+  const token = cookieStore.get('admin_session')?.value;
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+  let adminId = 'UNKNOWN';
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+  if (token) {
+    const { data: adminUser } = await supabaseAdmin
+      .from('admin')
+      .select('admin_id')
+      .eq('session_token', token)
+      .single();
 
-## Deploy on Vercel
+    if (adminUser?.admin_id) {
+      adminId = adminUser.admin_id;
+    }
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+    // 토큰을 지우기 전에 LOGOUT 활동 로그를 먼저 기록
+    await supabaseAdmin.from('admin_access_logs').insert([
+      {
+        admin_id: adminId,
+        status: 'SUCCESS',
+        action_type: 'LOGOUT',
+        path,
+        ip_address: ip,
+        user_agent: userAgent,
+        failure_reason: null,
+      },
+    ]);
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+    await supabaseAdmin
+      .from('admin')
+      .update({ session_token: null, token_expires_at: null })
+      .eq('session_token', token);
+  }
+
+  const response = NextResponse.json({ success: true });
+  response.cookies.delete('admin_session');
+  return response;
+}
 </file>
 
 <file path="app/components/AdminActivityTracker.tsx">
@@ -1924,150 +2131,6 @@ export default function MemberDeletePage() {
 }
 </file>
 
-<file path="app/admin/layout.tsx">
-'use client';
-
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { ReactNode, useEffect, useState, useRef } from 'react';
-import { supabase } from '../../lib/supabase';
-
-export default function AdminLayout({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const [isAuthorized, setIsAuthorized] = useState(false);
-  const [currentAdminId, setCurrentAdminId] = useState<string>('ADMIN');
-
-  const lastLoggedPathRef = useRef<string>('');
-
-  const logActivity = (actionType: 'LOGOUT' | 'WINDOW_CLOSE', targetPath?: string) => {
-    const adminId = sessionStorage.getItem('adminId') || currentAdminId || 'ADMIN';
-    const path = targetPath || pathname;
-
-    fetch('/api/admin/log', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ adminId, actionType, path }),
-    }).catch((err) => console.error('활동 로그 전송 실패:', err));
-  };
-
-  useEffect(() => {
-    const verifySession = async () => {
-      try {
-        const res = await fetch('/api/admin/auth', { method: 'GET' });
-        const data = await res.json();
-        if (res.ok && data.isValid) {
-          setIsAuthorized(true);
-          setCurrentAdminId(data.adminId);
-        } else {
-          alert('세션이 만료되었습니다.');
-          router.replace('/');
-        }
-      } catch {
-        router.replace('/');
-      }
-    };
-    verifySession();
-  }, [router]);
-
-  useEffect(() => {
-    if (!isAuthorized || !pathname) return;
-    if (lastLoggedPathRef.current === pathname) return;
-    lastLoggedPathRef.current = pathname;
-
-  }, [pathname, isAuthorized]);
-
-  useEffect(() => {
-    if (!isAuthorized) return;
-
-    const handleBeforeUnload = () => {
-      const adminId = sessionStorage.getItem('adminId') || 'ADMIN';
-      const payload = JSON.stringify({
-        adminId,
-        actionType: 'WINDOW_CLOSE',
-        path: window.location.pathname,
-      });
-
-      if (navigator.sendBeacon) {
-        const blob = new Blob([payload], { type: 'application/json' });
-        navigator.sendBeacon('/api/admin/log', blob);
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [isAuthorized]);
-
-  const menuItems = [
-    { name: '코트 및 대기 배정', href: '/admin/courts' },
-    { name: '회원 명단 관리', href: '/admin/members' },
-    { name: '정모 일정 관리', href: '/admin/attendance' },
-    { name: '회원별 출석 관리', href: '/admin/member-attendance' },
-    { name: '탈퇴 회원 관리', href: '/admin/member-delete' },
-    { name: '로그 관리', href: '/admin/access-logs' },
-  ];
-
-  if (!isAuthorized) {
-    return (
-      <div className="h-screen w-screen bg-slate-50 flex items-center justify-center font-bold text-slate-500">
-        인증 확인 중...
-      </div>
-    );
-  }
-
-  const handleLogout = async () => {
-    logActivity('LOGOUT', pathname);
-    await fetch('/api/admin/auth', { method: 'POST' }); // 쿠키 및 DB 무효화
-    router.replace('/');
-  };
-
-  return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden">
-      <aside className="hidden md:flex w-64 bg-slate-900 text-white flex-col flex-shrink-0 shadow-xl z-30">
-        <div className="p-6 border-b border-slate-800">
-          <h1 className="text-xl font-extrabold tracking-tight text-indigo-400">클럽 관리 시스템</h1>
-          <p className="text-xs text-slate-400 mt-1">배드민턴 모임 운영 솔루션</p>
-        </div>
-
-        <nav className="flex-1 p-4 space-y-1">
-          {menuItems.map((item) => {
-            const isActive = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition-all ${
-                  isActive
-                    ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                {item.name}
-              </Link>
-            );
-          })}
-        </nav>
-        
-        <div className="p-4 border-t border-slate-800">
-          <button 
-            onClick={handleLogout}
-            className="w-full py-2 bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 rounded-lg text-sm font-bold transition-colors"
-          >
-            로그아웃
-          </button>
-        </div>
-      </aside>
-
-      <main className="flex-1 flex flex-col h-full overflow-y-auto bg-slate-50 relative">
-        {children}
-      </main>
-    </div>
-  );
-}
-</file>
-
 <file path="app/components/LobbyPanel.tsx">
 'use client';
 
@@ -2290,6 +2353,153 @@ export default function LobbyPanel({
           )}
         </ul>
       </div>
+    </div>
+  );
+}
+</file>
+
+<file path="app/admin/layout.tsx">
+'use client';
+
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { ReactNode, useEffect, useState, useRef } from 'react';
+import { supabase } from '../../lib/supabase';
+
+export default function AdminLayout({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [isAuthorized, setIsAuthorized] = useState(false);
+  const [currentAdminId, setCurrentAdminId] = useState<string>('ADMIN');
+
+  const lastLoggedPathRef = useRef<string>('');
+
+  const logActivity = (actionType: 'LOGOUT' | 'WINDOW_CLOSE', targetPath?: string) => {
+    const adminId = sessionStorage.getItem('adminId') || currentAdminId || 'ADMIN';
+    const path = targetPath || pathname;
+
+    fetch('/api/admin/log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ adminId, actionType, path }),
+    }).catch((err) => console.error('활동 로그 전송 실패:', err));
+  };
+
+  useEffect(() => {
+    const verifySession = async () => {
+      try {
+        const res = await fetch('/api/admin/auth', { method: 'GET' });
+        const data = await res.json();
+        if (res.ok && data.isValid) {
+          setIsAuthorized(true);
+          setCurrentAdminId(data.adminId);
+        } else {
+          alert('세션이 만료되었습니다.');
+          router.replace('/');
+        }
+      } catch {
+        router.replace('/');
+      }
+    };
+    verifySession();
+  }, [router]);
+
+  useEffect(() => {
+    if (!isAuthorized || !pathname) return;
+    if (lastLoggedPathRef.current === pathname) return;
+    lastLoggedPathRef.current = pathname;
+
+  }, [pathname, isAuthorized]);
+
+  useEffect(() => {
+    if (!isAuthorized) return;
+
+    const handleBeforeUnload = () => {
+      const adminId = sessionStorage.getItem('adminId') || 'ADMIN';
+      const payload = JSON.stringify({
+        adminId,
+        actionType: 'WINDOW_CLOSE',
+        path: window.location.pathname,
+      });
+
+      if (navigator.sendBeacon) {
+        const blob = new Blob([payload], { type: 'application/json' });
+        navigator.sendBeacon('/api/admin/log', blob);
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isAuthorized]);
+
+  const menuItems = [
+    { name: '코트 및 대기 배정', href: '/admin/courts' },
+    { name: '회원 명단 관리', href: '/admin/members' },
+    { name: '정모 일정 관리', href: '/admin/attendance' },
+    { name: '회원별 출석 관리', href: '/admin/member-attendance' },
+    { name: '탈퇴 회원 관리', href: '/admin/member-delete' },
+    { name: '로그 관리', href: '/admin/access-logs' },
+  ];
+
+  if (!isAuthorized) {
+    return (
+      <div className="h-screen w-screen bg-slate-50 flex items-center justify-center font-bold text-slate-500">
+        인증 확인 중...
+      </div>
+    );
+  }
+
+  const handleLogout = async () => {
+    await fetch('/api/admin/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: pathname }),
+    });
+    router.replace('/');
+  };
+
+  return (
+    <div className="flex h-screen bg-slate-100 overflow-hidden">
+      <aside className="hidden md:flex w-64 bg-slate-900 text-white flex-col flex-shrink-0 shadow-xl z-30">
+        <div className="p-6 border-b border-slate-800">
+          <h1 className="text-xl font-extrabold tracking-tight text-indigo-400">클럽 관리 시스템</h1>
+          <p className="text-xs text-slate-400 mt-1">배드민턴 모임 운영 솔루션</p>
+        </div>
+
+        <nav className="flex-1 p-4 space-y-1">
+          {menuItems.map((item) => {
+            const isActive = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition-all ${
+                  isActive
+                    ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                {item.name}
+              </Link>
+            );
+          })}
+        </nav>
+        
+        <div className="p-4 border-t border-slate-800">
+          <button 
+            onClick={handleLogout}
+            className="w-full py-2 bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 rounded-lg text-sm font-bold transition-colors"
+          >
+            로그아웃
+          </button>
+        </div>
+      </aside>
+
+      <main className="flex-1 flex flex-col h-full overflow-y-auto bg-slate-50 relative">
+        {children}
+      </main>
     </div>
   );
 }
