@@ -1,13 +1,26 @@
+// 카카오톡 '나에게 보내기' 알림 발송 및 401 만료 시 DB 기반 토큰 자동 갱신
+
+import { loadKakaoTokens, saveKakaoTokens } from './kakao-token-store';
+
+export type CloseNotifyTrigger = 'MANUAL_CLOSE' | 'AUTO_CLOSE';
+export type CloseNotifyStatus = 'SUCCESS' | 'DUPLICATE' | 'ERROR';
+
 export interface CloseNotifyPayload {
-  source: 'AUTO_CLOSE' | 'MANUAL_CLOSE';
+  source?: CloseNotifyTrigger;
+  trigger?: CloseNotifyTrigger;
   dateStr: string;
-  closed: boolean;
-  reason?: string;
-  location?: string;
-  startTime?: string;
+  status?: CloseNotifyStatus;
+  closed?: boolean;
+  gatheringId?: string | number | null;
+  memberCount?: number;
   regularCount?: number;
   guestCount?: number;
+  forcedEndedCourts?: number;
   finishedGamesCount?: number;
+  location?: string;
+  startTime?: string;
+  actor?: string;
+  reason?: string;
   errorMessage?: string;
 }
 
@@ -16,6 +29,10 @@ interface RefreshedTokens {
   refreshToken: string;
 }
 
+/**
+ * refresh_token으로 새 access_token(및 회전 시 새 refresh_token)을 발급받고
+ * 결과를 즉시 Supabase DB에 저장합니다.
+ */
 async function refreshKakaoToken(refreshToken: string): Promise<RefreshedTokens | null> {
   const restApiKey = process.env.KAKAO_REST_API_KEY;
   const clientSecret = process.env.KAKAO_CLIENT_SECRET;
@@ -36,88 +53,155 @@ async function refreshKakaoToken(refreshToken: string): Promise<RefreshedTokens 
     body: params,
   });
 
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const errorBody = await res.text().catch(() => '');
+    console.error('[kakao-notify] token refresh failed:', res.status, errorBody);
+    return null;
+  }
 
   const data = (await res.json()) as {
     access_token?: string;
     refresh_token?: string;
   };
 
-  if (!data.access_token) return null;
+  if (!data.access_token) {
+    console.error('[kakao-notify] token refresh response missing access_token');
+    return null;
+  }
 
-  return {
+  const nextTokens: RefreshedTokens = {
     accessToken: data.access_token,
     refreshToken: data.refresh_token ?? refreshToken,
   };
+
+  await saveKakaoTokens(nextTokens);
+  return nextTokens;
 }
 
+function resolveStatus(payload: CloseNotifyPayload): CloseNotifyStatus {
+  if (payload.status) return payload.status;
+  if (payload.closed) return 'SUCCESS';
+  if (payload.reason === 'duplicate_gathering_today') return 'DUPLICATE';
+  return 'ERROR';
+}
+
+/**
+ * 마감 결과를 '나에게 보내기' 텍스트 메시지로 포맷팅합니다.
+ */
 function formatCloseMessage(payload: CloseNotifyPayload): string {
-  const sourceLabel = payload.source === 'AUTO_CLOSE' ? '자동 마감(23:00)' : '수동 마감(버튼)';
+  const effectiveSource = payload.source ?? payload.trigger ?? 'MANUAL_CLOSE';
+  const modeLabel =
+    effectiveSource === 'AUTO_CLOSE' ? '자동 마감(23:00)' : '수동 마감(버튼)';
+  const status = resolveStatus(payload);
+  const memberCount = payload.memberCount ?? payload.regularCount;
+  const guestCount = payload.guestCount;
+  const forcedEndedCourts = payload.forcedEndedCourts ?? payload.finishedGamesCount;
+  const reason = payload.reason ?? payload.errorMessage;
 
-  if (payload.errorMessage) {
-    return [
-      `[정모 마감 실패] ${sourceLabel}`,
-      `일자: ${payload.dateStr}`,
-      `사유: ${payload.errorMessage}`,
-    ].join('\n');
-  }
-
-  if (!payload.closed) {
-    return [
-      `[정모 미생성] ${sourceLabel}`,
-      `일자: ${payload.dateStr}`,
-      `사유: ${payload.reason ?? 'no_players'}`,
-    ].join('\n');
-  }
-
-  return [
-    `[정모 마감 완료] ${sourceLabel}`,
+  const lines = [
+    `[정모 마감 알림] ${modeLabel}`,
     `일자: ${payload.dateStr}`,
-    payload.location ? `장소: ${payload.location}` : null,
-    payload.startTime ? `시간: ${payload.startTime}` : null,
-    `정회원: ${payload.regularCount ?? 0}명 / 게스트: ${payload.guestCount ?? 0}명`,
-    `선종료 코트: ${payload.finishedGamesCount ?? 0}개`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+    `상태: ${status}`,
+  ];
+
+  if (payload.location) {
+    lines.push(`장소: ${payload.location}`);
+  }
+  if (payload.startTime) {
+    lines.push(`시간: ${payload.startTime}`);
+  }
+  if (payload.gatheringId != null) {
+    lines.push(`정모 ID: ${payload.gatheringId}`);
+  }
+  if (memberCount != null || guestCount != null) {
+    lines.push(`출석: 정회원 ${memberCount ?? 0}명 / 게스트 ${guestCount ?? 0}명`);
+  }
+  if (forcedEndedCourts && forcedEndedCourts > 0) {
+    lines.push(`강제 종료 코트: ${forcedEndedCourts}개`);
+  }
+  if (payload.actor) {
+    lines.push(`처리 주체: ${payload.actor}`);
+  }
+  if (reason) {
+    lines.push(`사유: ${reason}`);
+  }
+
+  return lines.join('\n');
 }
 
-export async function sendKakaoCloseNotification(payload: CloseNotifyPayload): Promise<boolean> {
-  let accessToken = process.env.KAKAO_ACCESS_TOKEN ?? '';
-  const refreshToken = process.env.KAKAO_REFRESH_TOKEN ?? '';
+/**
+ * 카카오 '나에게 보내기' 기본 텍스트 템플릿 API 호출
+ */
+async function postMemo(
+  accessToken: string,
+  text: string,
+  linkUrl: string
+): Promise<Response> {
+  const templateObject = JSON.stringify({
+    object_type: 'text',
+    text,
+    link: {
+      web_url: linkUrl,
+      mobile_web_url: linkUrl,
+    },
+  });
 
-  if (!accessToken && !refreshToken) return false;
+  return fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
+    },
+    body: new URLSearchParams({ template_object: templateObject }),
+  });
+}
 
+/**
+ * DB 토큰으로 알림을 발송하고, access_token 만료(401) 시 1회 갱신 후 재시도합니다.
+ */
+export async function sendKakaoCloseNotification(
+  payload: CloseNotifyPayload
+): Promise<boolean> {
+  const tokens = await loadKakaoTokens();
+  if (!tokens) {
+    console.error('[kakao-notify] no tokens available in DB or env');
+    return false;
+  }
+
+  const baseUrl =
+    process.env.NEXT_PUBLIC_APP_URL || 'https://nwmns-app.vercel.app';
+  const linkUrl = `${baseUrl}/admin/access-logs`;
   const text = formatCloseMessage(payload);
 
-  const sendMemo = (token: string) =>
-    fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
-      },
-      body: new URLSearchParams({
-        template_object: JSON.stringify({
-          object_type: 'text',
-          text,
-          link: {
-            web_url: 'https://nwmns-app.vercel.app/admin/access-logs',
-            mobile_web_url: 'https://nwmns-app.vercel.app/admin/access-logs',
-          },
-        }),
-      }),
-    });
+  let res = await postMemo(tokens.accessToken, text, linkUrl);
 
-  let res = await sendMemo(accessToken);
-
-  if (res.status === 401 && refreshToken) {
-    const refreshed = await refreshKakaoToken(refreshToken);
-    if (!refreshed) return false;
-
-    accessToken = refreshed.accessToken;
-    res = await sendMemo(accessToken);
+  if (res.status === 401) {
+    const refreshed = await refreshKakaoToken(tokens.refreshToken);
+    if (!refreshed) {
+      return false;
+    }
+    res = await postMemo(refreshed.accessToken, text, linkUrl);
   }
 
-  return res.ok;
+  if (!res.ok) {
+    const errorBody = await res.text().catch(() => '');
+    console.error('[kakao-notify] send failed:', res.status, errorBody);
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * 마감 본문 로직을 깨뜨리지 않도록 예외를 흡수하는 안전 발송 래퍼
+ */
+export async function notifyCloseSafe(
+  payload: CloseNotifyPayload
+): Promise<boolean> {
+  try {
+    return await sendKakaoCloseNotification(payload);
+  } catch (err) {
+    console.error('[kakao-notify] unexpected error:', err);
+    return false;
+  }
 }

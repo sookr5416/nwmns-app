@@ -1,5 +1,5 @@
 import { supabaseAdmin } from './supabaseAdmin';
-import { sendKakaoCloseNotification, type CloseNotifyPayload } from './kakao-notify';
+import { notifyCloseSafe, type CloseNotifyPayload } from './kakao-notify';
 
 export interface CloseGatheringOptions {
   source: 'AUTO_CLOSE' | 'MANUAL_CLOSE';
@@ -59,11 +59,7 @@ async function writeCloseLog(
 }
 
 async function notifySafe(payload: CloseNotifyPayload) {
-  try {
-    await sendKakaoCloseNotification(payload);
-  } catch (err) {
-    console.error('카카오 알림 발송 실패:', err);
-  }
+  await notifyCloseSafe(payload);
 }
 
 export async function executeGatheringClose(
@@ -128,8 +124,11 @@ export async function executeGatheringClose(
       await writeCloseLog(options, 'FAILED', reason);
       await notifySafe({
         source: options.source,
+        trigger: options.source,
         dateStr: todayDate,
+        status: 'DUPLICATE',
         closed: false,
+        actor: options.actorId,
         reason: 'duplicate_gathering_today',
       });
 
@@ -306,13 +305,17 @@ export async function executeGatheringClose(
 
     await notifySafe({
       source: options.source,
+      trigger: options.source,
       dateStr: todayDate,
+      status: 'SUCCESS',
       closed: true,
+      gatheringId: newGathering.id,
       location,
       startTime,
-      regularCount: attendanceInserts.length,
+      memberCount: attendanceInserts.length,
       guestCount: guestAttendanceInserts.length,
-      finishedGamesCount: activeCourts.length,
+      forcedEndedCourts: activeCourts.length,
+      actor: options.actorId,
     });
 
     return {
@@ -336,9 +339,12 @@ export async function executeGatheringClose(
 
     await notifySafe({
       source: options.source,
+      trigger: options.source,
       dateStr: todayDate,
+      status: 'ERROR',
       closed: false,
-      errorMessage: message,
+      actor: options.actorId,
+      reason: message,
     });
 
     return {
