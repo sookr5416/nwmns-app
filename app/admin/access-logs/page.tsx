@@ -68,7 +68,7 @@ export default function AccessLogsPage() {
   useEffect(() => {
     fetchLogs();
   }, []);
-  
+
   const fetchLogs = async () => {
     setIsLoading(true);
     const { data, error } = await supabase
@@ -150,7 +150,7 @@ export default function AccessLogsPage() {
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700 border border-purple-200">회원 수정</span>;
       case 'MEMBER_DELETE':
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700 border border-red-200">회원 삭제</span>;
-        case 'GATHERING_CREATE':
+      case 'GATHERING_CREATE':
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-700 border border-teal-200">정모 등록</span>;
       case 'GATHERING_UPDATE':
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-cyan-100 text-cyan-700 border border-cyan-200">정모 수정</span>;
@@ -162,6 +162,8 @@ export default function AccessLogsPage() {
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-red-200 text-red-800 border border-red-300">영구 삭제</span>;
       case 'AUTO_CLOSE':
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-orange-100 text-orange-700 border border-orange-200">자동 종료</span>;
+      case 'MANUAL_CLOSE':
+        return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-violet-100 text-violet-700 border border-violet-200">수동 종료</span>;
       default:
         return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">{actionType || '접속'}</span>;
     }
@@ -205,7 +207,7 @@ export default function AccessLogsPage() {
 
   return (
     <div className="p-6 w-full flex-1 overflow-y-auto space-y-6 bg-slate-50 min-h-screen">
-      {/* 1. 상단 타이틀 및 액션 버튼 영역 (새로고침 삭제, 초기화/조회 버튼 배치) */}
+      {/* 1. 상단 타이틀 및 액션 버튼 영역 */}
       <div className="mb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight">관리자 활동 및 접속 로그</h1>
@@ -270,6 +272,7 @@ export default function AccessLogsPage() {
               <option value="MEMBER_HARD_DELETE">영구 삭제</option>
               <option disabled>──────────</option>
               <option value="AUTO_CLOSE">자동 종료</option>
+              <option value="MANUAL_CLOSE">수동 종료</option>
             </select>
           </div>
 
@@ -332,7 +335,7 @@ export default function AccessLogsPage() {
         </div>
       </div>
 
-      {/* 4. 고정 너비 테이블 (Hydration 에러 방지 map 적용) */}
+      {/* 4. 고정 너비 테이블 */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1100px] table-fixed text-center whitespace-nowrap">
@@ -375,35 +378,24 @@ export default function AccessLogsPage() {
 
                   return (
                     <tr key={log.id} className="hover:bg-slate-50/50 transition-colors">
-                      {/* No */}
                       <td className="px-3 py-3.5 font-bold text-slate-400 text-xs">
                         {startIndex + idx + 1}
                       </td>
-
-                      {/* 일시 */}
                       <td className="px-3 py-3.5 text-xs font-medium text-slate-600">
                         {formatDateTime(log.created_at)}
                       </td>
-
-                      {/* 관리자 ID */}
                       <td className="px-3 py-3.5 font-bold text-slate-800 text-xs truncate" title={log.admin_id}>
                         {log.admin_id}
                       </td>
-
-                      {/* 활동 구분 뱃지 */}
                       <td className="px-3 py-3.5">
                         {renderActionBadge(log.action_type)}
                       </td>
-
-                      {/* 대상 메뉴/경로 */}
                       <td className="px-3 py-3.5 text-left text-xs font-semibold text-slate-700 truncate" title={log.path || '-'}>
                         {pathKorean}
                         {log.path && PATH_NAME_MAP[log.path] && (
                           <span className="text-[10px] text-slate-400 font-normal ml-1">({log.path})</span>
                         )}
                       </td>
-
-                      {/* 상태 뱃지 */}
                       <td className="px-3 py-3.5">
                         <span
                           className={`inline-flex px-2 py-0.5 rounded-full text-xs font-black ${
@@ -415,24 +407,18 @@ export default function AccessLogsPage() {
                           {isSuccess ? '성공' : '실패'}
                         </span>
                       </td>
-
-                      {/* IP 주소 */}
                       <td className="px-3 py-3.5 text-xs font-mono text-slate-600 truncate" title={log.ip_address}>
                         {log.ip_address || '-'}
                       </td>
-
-                      {/* 기기 환경 */}
                       <td className="px-3 py-3.5 text-xs text-slate-500 font-medium truncate" title={log.user_agent}>
                         {parseUserAgent(log.user_agent)}
                       </td>
-
-                      {/* 실패 사유 / 상세 */}
                       <td
                         className="px-4 py-3.5 text-left text-xs text-slate-500 font-medium truncate"
                         title={log.failure_reason || (isSuccess ? '정상 처리' : '-')}
                       >
                         {log.failure_reason ? (
-                          <span className={isSuccess ? "text-indigo-600 font-bold" : "text-red-500 font-bold"}>
+                          <span className={isSuccess ? 'text-indigo-600 font-bold' : 'text-red-500 font-bold'}>
                             {log.failure_reason}
                           </span>
                         ) : (

@@ -821,103 +821,63 @@ export default function AdminCourtsPage() {
   };
 
   const handleDayClose = async () => {
-    if (isSubmitting) return;
+  if (isSubmitting) return;
 
-    if (courts.some(court => court.start_time)) return showPopup('alert', '마감 불가', '현재 진행 중인 경기가 있습니다.');
-    if (players.length === 0) return showPopup('alert', '마감 불가', '참여한 선수가 없습니다.');
+  if (courts.some((court) => court.start_time)) {
+    return showPopup('alert', '마감 불가', '현재 진행 중인 경기가 있습니다.');
+  }
+  if (players.length === 0) {
+    return showPopup('alert', '마감 불가', '참여한 선수가 없습니다.');
+  }
 
-    const nowTime = new Date();
-    const todayDate = `${nowTime.getFullYear()}-${String(nowTime.getMonth() + 1).padStart(2, '0')}-${String(nowTime.getDate()).padStart(2, '0')}`;
+  showPopup(
+    'confirm',
+    '정모 마감',
+    `[${locationTitle} / ${timeTitle}] 정모 기록을 저장하고 참석 회원들을 출석 처리하시겠습니까?`,
+    async () => {
+      closePopup();
+      setIsSubmitting(true);
 
-    try {
-      const { data: existingGatherings } = await supabase
-        .from('gatherings')
-        .select('id')
-        .eq('gathering_date', todayDate);
-
-      if (existingGatherings && existingGatherings.length > 0) {
-        return showPopup('alert', '중복 마감', '오늘 일자로 이미 등록된 정모 기록이 있습니다. 마감을 중단합니다.');
-      }
-
-      showPopup('confirm', '정모 마감', `[${locationTitle} / ${timeTitle}] 정모 기록을 저장하고 참석 회원들을 출석 처리하시겠습니까?`, async () => {
-        closePopup();
-        setIsSubmitting(true);
-        
-        try {
-          const { data: newGathering, error: gatheringError } = await supabase.from('gatherings').insert([{
-            gathering_date: todayDate,
+      try {
+        const res = await fetch('/api/admin/close-gathering', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
             location: locationTitle,
-            start_time: timeTitle,
-            memo: memoTitle
-          }]).select().single();
+            startTime: timeTitle,
+            memo: memoTitle,
+          }),
+        });
 
-          if (gatheringError || !newGathering) throw new Error('정모 생성 실패');
-          
-          const currentGatheringId = newGathering.id;
-          const { data: allMembers } = await supabase.from('members').select('id, name, age, gender');
-          
-          if (allMembers && allMembers.length > 0) {
-            const { data: existingAttendances } = await supabase.from('attendances').select('member_id').eq('attended_date', todayDate);
-            const alreadyCheckedMemberIds = new Set(existingAttendances?.map(a => a.member_id) || []);
-            
-            const attendanceInserts: { gathering_id: string; member_id: string; attended_date: string }[] = [];
-            const guestAttendanceInserts: { name: string; age: string; gender: string; grade: string; gathering_id: string; attended_date: string }[] = [];
-
-            players.forEach(p => {
-              const matchedMember = allMembers.find(m => 
-                m.name.trim() === p.name.trim() && 
-                String(m.age).replace(/[^0-9]/g, '') === String(p.age).replace(/[^0-9]/g, '') && 
-                m.gender === p.gender
-              );
-
-              if (matchedMember) {
-                if (!alreadyCheckedMemberIds.has(matchedMember.id)) {
-                  attendanceInserts.push({
-                    gathering_id: currentGatheringId,
-                    member_id: matchedMember.id,
-                    attended_date: todayDate
-                  });
-                  alreadyCheckedMemberIds.add(matchedMember.id);
-                }
-              } else {
-                guestAttendanceInserts.push({
-                  name: p.name,
-                  age: p.age,
-                  gender: p.gender,
-                  grade: p.grade,
-                  gathering_id: currentGatheringId,
-                  attended_date: todayDate
-                });
-              }
-            });
-
-            if (attendanceInserts.length > 0) {
-              await supabase.from('attendances').insert(attendanceInserts);
-            }
-            if (guestAttendanceInserts.length > 0) {
-              await supabase.from('guest_attendances').insert(guestAttendanceInserts);
-            }
-          }
-
-          await supabase.from('players').delete().neq("id", '0');
-          setPlayers([]);
-          setPairCounts({});
-          setUndoStack([]);
-          localStorage.removeItem('todayPairCounts');
-          
-          showPopup('alert', '마감 완료', '성공적으로 데이터 전송 및 마감이 완료되었습니다.\n이제 이동하셔도 됩니다.');
-        } catch (innerError) {
-          console.error('마감 전송 에러:', innerError);
-          showPopup('alert', '오류', '데이터 전송 중 통신 오류가 발생했습니다. 다시 시도해 주세요.');
-        } finally {
-          setIsSubmitting(false); 
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          showPopup(
+            'alert',
+            res.status === 409 ? '중복 마감' : '오류',
+            data.message || '마감 처리 중 오류가 발생했습니다.'
+          );
+          return;
         }
-      });
-    } catch (error) {
-      console.error('마감 사전 체크 에러:', error);
-      showPopup('alert', '오류', '마감 준비 처리 중 오류가 발생했습니다.');
+
+        setPlayers([]);
+        setPairCounts({});
+        setUndoStack([]);
+        localStorage.removeItem('todayPairCounts');
+
+        showPopup(
+          'alert',
+          '마감 완료',
+          '성공적으로 데이터 전송 및 마감이 완료되었습니다.\n카카오톡 알림도 발송되었습니다.'
+        );
+      } catch (error) {
+        console.error('마감 전송 에러:', error);
+        showPopup('alert', '오류', '데이터 전송 중 통신 오류가 발생했습니다. 다시 시도해 주세요.');
+      } finally {
+        setIsSubmitting(false);
+      }
     }
-  };
+  );
+};
 
   return (
     <div className="flex flex-col h-full relative">
