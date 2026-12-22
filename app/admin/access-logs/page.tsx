@@ -24,8 +24,8 @@ const PATH_NAME_MAP: Record<string, string> = {
   '/admin/members': '회원 명단 관리',
   '/admin/attendance': '정모 일정 관리',
   '/admin/member-attendance': '회원별 출석 관리',
+  '/admin/guests': '게스트 관리',
   '/admin/member-delete': '탈퇴 회원 관리',
-  '/admin/member-deleter': '탈퇴 회원 관리',
   '/admin/access-logs': '로그 관리',
   '/': '메인/로그인 화면',
 };

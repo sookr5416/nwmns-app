@@ -78,6 +78,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     { name: '회원 명단 관리', href: '/admin/members' },
     { name: '정모 일정 관리', href: '/admin/attendance' },
     { name: '회원별 출석 관리', href: '/admin/member-attendance' },
+    { name: '게스트 관리', href: '/admin/guests' },
     { name: '탈퇴 회원 관리', href: '/admin/member-delete' },
     { name: '로그 관리', href: '/admin/access-logs' },
   ];
