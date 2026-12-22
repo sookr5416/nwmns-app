@@ -24,6 +24,15 @@ export interface CloseNotifyPayload {
   errorMessage?: string;
 }
 
+// 카카오 알림 발송 및 401 자가 복구(갱신+재시도) 결과를 호출부에 전달하기 위한 메타 정보
+export interface CloseNotifyMeta {
+  sent: boolean;               // 최종 발송 성공 여부
+  tokenRefreshed: boolean;     // refreshKakaoToken 성공 및 DB 저장 여부
+  retryAttempted: boolean;     // 401 발생으로 재시도를 시도했는지 여부
+  retryOk: boolean | null;     // 2차 postMemo 응답 성공 여부 (재시도 없으면 null)
+  errorMessage?: string;       // 실패 원인 요약
+}
+
 interface RefreshedTokens {
   accessToken: string;
   refreshToken: string;
@@ -157,15 +166,23 @@ async function postMemo(
 }
 
 /**
- * DB 토큰으로 알림을 발송하고, access_token 만료(401) 시 1회 갱신 후 재시도합니다.
+ * DB 토큰으로 알림을 발송하고, access_token 만료(401) 시 1회 갱신 후 재시도하며
+ * 갱신/재시도 메타데이터를 함께 반환합니다.
  */
-export async function sendKakaoCloseNotification(
+export async function sendKakaoCloseNotificationWithMeta(
   payload: CloseNotifyPayload
-): Promise<boolean> {
+): Promise<CloseNotifyMeta> {
+  // 1. DB(kakao_tokens) 우선, 없으면 env fallback으로 토큰 로드
   const tokens = await loadKakaoTokens();
   if (!tokens) {
     console.error('[kakao-notify] no tokens available in DB or env');
-    return false;
+    return {
+      sent: false,
+      tokenRefreshed: false,
+      retryAttempted: false,
+      retryOk: null,
+      errorMessage: 'no tokens available in DB or env',
+    };
   }
 
   const baseUrl =
@@ -173,23 +190,77 @@ export async function sendKakaoCloseNotification(
   const linkUrl = `${baseUrl}/admin/access-logs`;
   const text = formatCloseMessage(payload);
 
+  let tokenRefreshed = false;
+  let retryAttempted = false;
+  let retryOk: boolean | null = null;
+
+  // 2. 1차 발송 시도
   let res = await postMemo(tokens.accessToken, text, linkUrl);
 
+  // 3. access_token 만료(401) 시 refresh_token으로 1회 갱신 후 재시도
   if (res.status === 401) {
+    retryAttempted = true;
     const refreshed = await refreshKakaoToken(tokens.refreshToken);
     if (!refreshed) {
-      return false;
+      return {
+        sent: false,
+        tokenRefreshed: false,
+        retryAttempted: true,
+        retryOk: false,
+        errorMessage: 'token refresh failed after 401',
+      };
     }
+    tokenRefreshed = true;
     res = await postMemo(refreshed.accessToken, text, linkUrl);
+    retryOk = res.ok;
   }
 
+  // 4. 최종 응답 실패 시 본문 에러와 함께 메타 반환
   if (!res.ok) {
     const errorBody = await res.text().catch(() => '');
-    console.error('[kakao-notify] send failed:', res.status, errorBody);
-    return false;
+    const msg = `kakao send failed: ${res.status} ${errorBody}`.trim();
+    console.error('[kakao-notify]', msg);
+    return {
+      sent: false,
+      tokenRefreshed,
+      retryAttempted,
+      retryOk,
+      errorMessage: msg,
+    };
   }
 
-  return true;
+  return {
+    sent: true,
+    tokenRefreshed,
+    retryAttempted,
+    retryOk,
+  };
+}
+
+export async function sendKakaoCloseNotification(
+  payload: CloseNotifyPayload
+): Promise<boolean> {
+  const meta = await sendKakaoCloseNotificationWithMeta(payload);
+  return meta.sent;
+}
+
+// 마감 본문 예외 전파를 막는 안전 래퍼 (메타 포함)
+export async function notifyCloseWithMeta(
+  payload: CloseNotifyPayload
+): Promise<CloseNotifyMeta> {
+  try {
+    return await sendKakaoCloseNotificationWithMeta(payload);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'unexpected notify error';
+    console.error('[kakao-notify] unexpected error:', err);
+    return {
+      sent: false,
+      tokenRefreshed: false,
+      retryAttempted: false,
+      retryOk: null,
+      errorMessage: msg,
+    };
+  }
 }
 
 /**
@@ -198,10 +269,6 @@ export async function sendKakaoCloseNotification(
 export async function notifyCloseSafe(
   payload: CloseNotifyPayload
 ): Promise<boolean> {
-  try {
-    return await sendKakaoCloseNotification(payload);
-  } catch (err) {
-    console.error('[kakao-notify] unexpected error:', err);
-    return false;
-  }
+  const meta = await notifyCloseWithMeta(payload);
+  return meta.sent;
 }

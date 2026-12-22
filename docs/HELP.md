@@ -42,7 +42,7 @@
 | **호출 주체** | 관리자 화면 (`/admin/courts`) | Vercel Cron (`0 14 * * *` UTC = 23:00 KST) |
 | **인증 방식** | `admin_session` httpOnly 쿠키 + DB 세션 검증 | `CRON_SECRET` Bearer 토큰 |
 | **진행 중 경기 처리** | 마감 불가 (`409 active_games_exist`) | 강제 선종료 후 마감 진행 |
-| **대기 선수 확인** | 전체 참여 선수 0명 여부만 확인 | 로비(`lobby`) 선수 1명 이상 존재 시 실행 |
+| **대기 선수 확인** | 전체 참여 선수 0명 여부만 확인 | 등록된 선수 1명 이상 존재 시 실행 |
 | **로그 행위자** | 로그인한 관리자 ID | `SYSTEM_CRON` |
 | **결과 확인 위치** | 화면 팝업, `/admin/access-logs`, 카카오톡 | `/admin/access-logs`, 카카오톡 |
 
@@ -62,3 +62,16 @@ Vercel 환경 변수는 런타임에 코드로 덮어쓸 수 없기 때문에, *
 1. **수동 마감 테스트**: 진행 중인 코트가 없는 상태에서 `/admin/courts` → **오늘의 정모 종료** 클릭 → 카카오톡 수신 및 `/admin/access-logs`의 `MANUAL_CLOSE` 로그 확인.
 2. **자동 마감 테스트**: 당일 중복 정모가 없는 상태에서 23:00 KST 자동 실행 결과 확인(또는 `/api/cron/auto-close` 수동 호출) → `AUTO_CLOSE` 로그 및 카카오톡 수신 확인.
 3. **카카오 토큰 갱신 확인**: Supabase `kakao_tokens` 테이블(`id = 'default'`)에 초기 토큰이 저장되어 있고 RLS가 활성화되어 있는지 확인하며, 만료 갱신 후 `updated_at`이 갱신되는지 점검합니다.
+
+
+
+## 6. 실제 동작 순서
+
+  1. 스케줄러 → `gathering-close.ts`: Vercel Cron이 `api/cron/auto-close`를 호출하고 `executeGatheringClose()` 실행해 마감·로그 저장 후에 `notifySafe()`로 알림 요청함.
+2. DB 토큰 조회: `loadKakoTokens()`가 Supabase `kakao_tokens`에서 최신 `access_token`, `refresh_token`을 읽어옴.
+3. 1차 카톡 발송: `postMemo()`로 나에게 보내기를 시도함.
+    `200 OK`면 바로 `true` 반환
+    `401`이 아니면 재시도 없이 로그만 남기고 `false` 반환
+  4. 401일 때만 토큰 갱신·저장: `refreshkakaoToken()`이 카카오톡 새 토큰을 요청하고, 성공하면 `saveKakaoTokens()`로 DB 덮어쓰기
+  5. 2차 발송: 새 `access_token`으로 `postMemo()`를 딱 1번 더 호출하고, 성공/실패를 반환
+

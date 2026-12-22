@@ -1,5 +1,6 @@
 import { supabaseAdmin } from './supabaseAdmin';
-import { notifyCloseSafe, type CloseNotifyPayload } from './kakao-notify';
+import { notifyCloseWithMeta, type CloseNotifyPayload } from './kakao-notify';
+import { formatKstTimestamp, insertCronRunLog } from './cron-run-log';
 
 export interface CloseGatheringOptions {
   source: 'AUTO_CLOSE' | 'MANUAL_CLOSE';
@@ -8,6 +9,7 @@ export interface CloseGatheringOptions {
   ipAddress: string;
   userAgent: string;
   requireLobbyPlayers?: boolean;
+  startedAtKst?: string;
   location?: string;
   startTime?: string;
   memo?: string;
@@ -58,47 +60,46 @@ async function writeCloseLog(
   ]);
 }
 
-async function notifySafe(payload: CloseNotifyPayload) {
-  await notifyCloseSafe(payload);
-}
-
 export async function executeGatheringClose(
   options: CloseGatheringOptions
 ): Promise<CloseGatheringResult> {
   const todayDate = getKstDateString();
+  const startedAtKst = options.startedAtKst ?? formatKstTimestamp();
   const location = options.location?.trim() || '영등포다목적배드민턴체육관';
   const startTime = options.startTime?.trim() || '18:20 - 21:30';
   const memo = options.memo?.trim() || '정기 정모';
 
   try {
-    if (options.requireLobbyPlayers) {
-      const { data: lobbyPlayers, error: lobbyError } = await supabaseAdmin
-        .from('players')
-        .select('id')
-        .eq('status', 'lobby')
-        .limit(1);
+    // 기존 lobby 선별 체크는 제거하고 players / courts 전체를 조회
+    const [{ data: allPlayers, error: playersError }, { data: allCourts, error: courtsError }] =
+      await Promise.all([
+        supabaseAdmin.from('players').select('*'),
+        supabaseAdmin.from('courts').select('*'),
+      ]);
 
-      if (lobbyError) {
-        await writeCloseLog(options, 'FAILED', `대기 선수 조회 오류: ${lobbyError.message}`);
-        return {
-          httpStatus: 500,
-          success: false,
-          closed: false,
-          reason: 'lobby_query_failed',
-          dateStr: todayDate,
-          message: '대기 선수 조회 실패',
-        };
-      }
+    if (playersError) throw new Error(`선수 목록 조회 실패: ${playersError.message}`);
+    if (courtsError) throw new Error(`코트 목록 조회 실패: ${courtsError.message}`);
 
-      if (!lobbyPlayers || lobbyPlayers.length === 0) {
-        return {
-          httpStatus: 200,
-          success: true,
-          closed: false,
-          reason: 'no_lobby_players',
-          dateStr: todayDate,
-        };
+    // lobby 상태 필터를 쓰지 않고, players 테이블에 1명이라도 있으면 자동 마감 대상으로 판단
+    if (!allPlayers || allPlayers.length === 0) {
+      if (options.source === 'AUTO_CLOSE') {
+        await insertCronRunLog({
+          dateKst: todayDate,
+          startedAtKst,
+          status: 'SKIPPED_NO_PLAYERS',
+          playersCount: 0,
+          courtsCount: allCourts?.length ?? 0,
+          ipAddress: options.ipAddress,
+          userAgent: options.userAgent,
+        });
       }
+      return {
+        httpStatus: 200,
+        success: true,
+        closed: false,
+        reason: 'no_players',
+        dateStr: todayDate,
+      };
     }
 
     const { data: existingGatherings, error: existingError } = await supabaseAdmin
@@ -109,6 +110,18 @@ export async function executeGatheringClose(
 
     if (existingError) {
       await writeCloseLog(options, 'FAILED', `기존 정모 조회 오류: ${existingError.message}`);
+      if (options.source === 'AUTO_CLOSE') {
+        await insertCronRunLog({
+          dateKst: todayDate,
+          startedAtKst,
+          status: 'ERROR',
+          playersCount: allPlayers.length,
+          courtsCount: allCourts?.length ?? 0,
+          errorMessage: `기존 정모 조회 오류: ${existingError.message}`,
+          ipAddress: options.ipAddress,
+          userAgent: options.userAgent,
+        });
+      }
       return {
         httpStatus: 500,
         success: false,
@@ -122,7 +135,8 @@ export async function executeGatheringClose(
     if (existingGatherings && existingGatherings.length > 0) {
       const reason = `중복 정모 오류: ${todayDate} 일자에 이미 정모가 존재함`;
       await writeCloseLog(options, 'FAILED', reason);
-      await notifySafe({
+
+      const dupPayload: CloseNotifyPayload = {
         source: options.source,
         trigger: options.source,
         dateStr: todayDate,
@@ -130,7 +144,25 @@ export async function executeGatheringClose(
         closed: false,
         actor: options.actorId,
         reason: 'duplicate_gathering_today',
-      });
+      };
+      const notifyMeta = await notifyCloseWithMeta(dupPayload);
+
+      if (options.source === 'AUTO_CLOSE') {
+        await insertCronRunLog({
+          dateKst: todayDate,
+          startedAtKst,
+          status: 'DUPLICATE',
+          playersCount: allPlayers.length,
+          courtsCount: allCourts?.length ?? 0,
+          tokenRefreshed: notifyMeta.tokenRefreshed,
+          retryAttempted: notifyMeta.retryAttempted,
+          retryOk: notifyMeta.retryOk,
+          notifyOk: notifyMeta.sent,
+          errorMessage: notifyMeta.errorMessage ?? 'duplicate_gathering_today',
+          ipAddress: options.ipAddress,
+          userAgent: options.userAgent,
+        });
+      }
 
       return {
         httpStatus: 409,
@@ -139,25 +171,6 @@ export async function executeGatheringClose(
         reason: 'duplicate_gathering_today',
         dateStr: todayDate,
         message: '오늘 일자로 이미 등록된 정모 기록이 있습니다.',
-      };
-    }
-
-    const [{ data: allPlayers, error: playersError }, { data: allCourts, error: courtsError }] =
-      await Promise.all([
-        supabaseAdmin.from('players').select('*'),
-        supabaseAdmin.from('courts').select('*'),
-      ]);
-
-    if (playersError) throw new Error(`선수 목록 조회 실패: ${playersError.message}`);
-    if (courtsError) throw new Error(`코트 목록 조회 실패: ${courtsError.message}`);
-
-    if (!allPlayers || allPlayers.length === 0) {
-      return {
-        httpStatus: 200,
-        success: true,
-        closed: false,
-        reason: 'no_players',
-        dateStr: todayDate,
       };
     }
 
@@ -303,7 +316,8 @@ export async function executeGatheringClose(
 
     await writeCloseLog(options, 'SUCCESS', summary);
 
-    await notifySafe({
+    // 카카오 알림 발송 + 401 갱신/재시도 메타데이터 수집
+    const notifyMeta = await notifyCloseWithMeta({
       source: options.source,
       trigger: options.source,
       dateStr: todayDate,
@@ -317,6 +331,25 @@ export async function executeGatheringClose(
       forcedEndedCourts: activeCourts.length,
       actor: options.actorId,
     });
+
+    // 자동 마감일 때만 진단 테이블에 실행/토큰/알림 결과 기록
+    if (options.source === 'AUTO_CLOSE') {
+      await insertCronRunLog({
+        dateKst: todayDate,
+        startedAtKst,
+        status: 'CLOSED',
+        playersCount: allPlayers.length,
+        courtsCount: allCourts?.length ?? 0,
+        forcedEndedCourts: activeCourts.length,
+        tokenRefreshed: notifyMeta.tokenRefreshed,
+        retryAttempted: notifyMeta.retryAttempted,
+        retryOk: notifyMeta.retryOk,
+        notifyOk: notifyMeta.sent,
+        errorMessage: notifyMeta.errorMessage ?? null,
+        ipAddress: options.ipAddress,
+        userAgent: options.userAgent,
+      });
+    }
 
     return {
       httpStatus: 200,
@@ -337,7 +370,7 @@ export async function executeGatheringClose(
       console.error('마감 오류 로그 기록 실패:', logErr);
     }
 
-    await notifySafe({
+    const notifyMeta = await notifyCloseWithMeta({
       source: options.source,
       trigger: options.source,
       dateStr: todayDate,
@@ -346,6 +379,21 @@ export async function executeGatheringClose(
       actor: options.actorId,
       reason: message,
     });
+
+    if (options.source === 'AUTO_CLOSE') {
+      await insertCronRunLog({
+        dateKst: todayDate,
+        startedAtKst,
+        status: 'ERROR',
+        tokenRefreshed: notifyMeta.tokenRefreshed,
+        retryAttempted: notifyMeta.retryAttempted,
+        retryOk: notifyMeta.retryOk,
+        notifyOk: notifyMeta.sent,
+        errorMessage: message,
+        ipAddress: options.ipAddress,
+        userAgent: options.userAgent,
+      });
+    }
 
     return {
       httpStatus: 500,
