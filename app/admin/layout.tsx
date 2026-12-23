@@ -3,26 +3,71 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ReactNode, useEffect, useState, useRef } from 'react';
-import { supabase } from '../../lib/supabase';
+
+const SIDEBAR_STORAGE_KEY = 'admin_sidebar_open';
+
+const MENU_ITEMS = [
+  { name: '코트 및 대기 배정', href: '/admin/courts' },
+  { name: '회원 명단 관리', href: '/admin/members' },
+  { name: '정모 일정 관리', href: '/admin/attendance' },
+  { name: '회원별 출석 관리', href: '/admin/member-attendance' },
+  { name: '게스트 관리', href: '/admin/guests' },
+  { name: '탈퇴 회원 관리', href: '/admin/member-delete' },
+  { name: '로그 관리', href: '/admin/access-logs' },
+];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [currentAdminId, setCurrentAdminId] = useState<string>('ADMIN');
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
 
   const lastLoggedPathRef = useRef<string>('');
+  const adminIdRef = useRef<string>('ADMIN');
 
-  const logActivity = (actionType: 'LOGOUT' | 'WINDOW_CLOSE', targetPath?: string) => {
-    const adminId = sessionStorage.getItem('adminId') || currentAdminId || 'ADMIN';
-    const path = targetPath || pathname;
+  useEffect(() => {
+    adminIdRef.current = currentAdminId;
+  }, [currentAdminId]);
 
-    fetch('/api/admin/log', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ adminId, actionType, path }),
-    }).catch((err) => console.error('활동 로그 전송 실패:', err));
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (saved !== null) {
+        setIsSidebarOpen(saved === 'true');
+      }
+    } catch {
+      // localStorage 접근 불가 시 기본값 유지
+    }
+  }, []);
+
+  const toggleSidebar = () => {
+    setIsSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
+      } catch {
+        // 저장 실패 무시
+      }
+      return next;
+    });
   };
+
+  useEffect(() => {
+    if (!isSidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsSidebarOpen(false);
+        try {
+          window.localStorage.setItem(SIDEBAR_STORAGE_KEY, 'false');
+        } catch {
+          // 저장 실패 무시
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSidebarOpen]);
 
   useEffect(() => {
     const verifySession = async () => {
@@ -31,7 +76,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         const data = await res.json();
         if (res.ok && data.isValid) {
           setIsAuthorized(true);
-          setCurrentAdminId(data.adminId);
+          if (data.adminId) {
+            setCurrentAdminId(data.adminId);
+            adminIdRef.current = data.adminId;
+          }
         } else {
           alert('세션이 만료되었습니다.');
           router.replace('/');
@@ -47,16 +95,14 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     if (!isAuthorized || !pathname) return;
     if (lastLoggedPathRef.current === pathname) return;
     lastLoggedPathRef.current = pathname;
-
   }, [pathname, isAuthorized]);
 
   useEffect(() => {
     if (!isAuthorized) return;
 
     const handleBeforeUnload = () => {
-      const adminId = sessionStorage.getItem('adminId') || 'ADMIN';
       const payload = JSON.stringify({
-        adminId,
+        adminId: adminIdRef.current || 'ADMIN',
         actionType: 'WINDOW_CLOSE',
         path: window.location.pathname,
       });
@@ -72,16 +118,6 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [isAuthorized]);
-
-  const menuItems = [
-    { name: '코트 및 대기 배정', href: '/admin/courts' },
-    { name: '회원 명단 관리', href: '/admin/members' },
-    { name: '정모 일정 관리', href: '/admin/attendance' },
-    { name: '회원별 출석 관리', href: '/admin/member-attendance' },
-    { name: '게스트 관리', href: '/admin/guests' },
-    { name: '탈퇴 회원 관리', href: '/admin/member-delete' },
-    { name: '로그 관리', href: '/admin/access-logs' },
-  ];
 
   if (!isAuthorized) {
     return (
@@ -101,21 +137,42 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden">
-      <aside className="hidden md:flex w-64 bg-slate-900 text-white flex-col flex-shrink-0 shadow-xl z-30">
+    <div className="flex h-screen w-screen bg-slate-100 overflow-hidden relative">
+      {/* 모바일 메뉴 열림 시 배경 */}
+      {isSidebarOpen && (
+        <div
+          onClick={toggleSidebar}
+          className="fixed inset-0 bg-slate-900/40 z-30 md:hidden"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* 좌측 사이드바 (너비만 w-52로 축소) */}
+      <aside
+        className={`fixed inset-y-0 left-0 md:static w-52 h-full bg-slate-900 text-white flex flex-col flex-shrink-0 shadow-xl z-40 transition-all duration-200 overflow-hidden ${
+          isSidebarOpen ? 'translate-x-0 md:ml-0' : '-translate-x-full md:ml-[-13rem]'
+        }`}
+      >
         <div className="p-6 border-b border-slate-800">
-          <h1 className="text-xl font-extrabold tracking-tight text-indigo-400">클럽 관리 시스템</h1>
-          <p className="text-xs text-slate-400 mt-1">배드민턴 모임 운영 솔루션</p>
+          <h1 className="text-lg font-extrabold tracking-tight text-indigo-400 whitespace-nowrap">
+            클럽 관리 시스템
+          </h1>
+          <p className="text-xs text-slate-400 mt-1 whitespace-nowrap">배드민턴 모임 운영 솔루션</p>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1">
-          {menuItems.map((item) => {
+        <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+          {MENU_ITEMS.map((item) => {
             const isActive = pathname === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition-all ${
+                onClick={() => {
+                  if (window.innerWidth < 768) {
+                    setIsSidebarOpen(false);
+                  }
+                }}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl font-bold transition-all whitespace-nowrap ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30'
                     : 'text-slate-400 hover:bg-slate-800 hover:text-white'
@@ -126,18 +183,34 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
-        
+
         <div className="p-4 border-t border-slate-800">
-          <button 
+          <button
+            type="button"
             onClick={handleLogout}
-            className="w-full py-2 bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 rounded-lg text-sm font-bold transition-colors"
+            className="w-full py-2 bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700 rounded-lg text-sm font-bold transition-colors cursor-pointer"
           >
             로그아웃
           </button>
         </div>
       </aside>
 
-      <main className="flex-1 flex flex-col h-full overflow-y-auto bg-slate-50 relative">
+      {/* 작고 슬림한 경계선 중앙 토글 버튼 */}
+      <button
+        type="button"
+        onClick={toggleSidebar}
+        aria-expanded={isSidebarOpen}
+        aria-label={isSidebarOpen ? '메뉴 닫기' : '메뉴 열기'}
+        title={isSidebarOpen ? '메뉴 닫기 (Esc)' : '메뉴 열기'}
+        className={`fixed top-1/2 -translate-y-1/2 w-4 h-10 md:w-3.5 md:h-9 rounded-r-md bg-slate-800/90 hover:bg-indigo-600 text-slate-200 hover:text-white border border-l-0 border-slate-600/80 shadow flex items-center justify-center text-[9px] leading-none font-bold transition-all duration-200 cursor-pointer z-[60] ${
+          isSidebarOpen ? 'left-52' : 'left-0'
+        }`}
+      >
+        {isSidebarOpen ? '‹' : '›'}
+      </button>
+
+      {/* 우측 본문 영역 */}
+      <main className="flex-1 flex flex-col h-full min-w-0 overflow-y-auto bg-slate-50 relative">
         {children}
       </main>
     </div>
