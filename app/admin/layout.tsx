@@ -23,13 +23,14 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const [currentAdminId, setCurrentAdminId] = useState<string>('ADMIN');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
 
-  const lastLoggedPathRef = useRef<string>('');
+  // /api/admin/auth로 검증된 서버 세션 기준 관리자 ID를 보관한다.
   const adminIdRef = useRef<string>('ADMIN');
 
   useEffect(() => {
     adminIdRef.current = currentAdminId;
   }, [currentAdminId]);
 
+  // 저장된 사이드바 열림/닫힘 상태를 초기 로드 시 복원한다.
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
@@ -37,7 +38,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         setIsSidebarOpen(saved === 'true');
       }
     } catch {
-      // localStorage 접근 불가 시 기본값 유지
+      // localStorage 접근 불가 시 기본값(열림) 유지
     }
   }, []);
 
@@ -53,6 +54,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     });
   };
 
+  // 사이드바가 열려 있을 때 Esc 키로 닫을 수 있게 처리한다.
   useEffect(() => {
     if (!isSidebarOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -69,6 +71,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isSidebarOpen]);
 
+  // 서버 API로 httpOnly 쿠키 세션 유효성을 검증한다.
   useEffect(() => {
     const verifySession = async () => {
       try {
@@ -91,18 +94,13 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     verifySession();
   }, [router]);
 
-  useEffect(() => {
-    if (!isAuthorized || !pathname) return;
-    if (lastLoggedPathRef.current === pathname) return;
-    lastLoggedPathRef.current = pathname;
-  }, [pathname, isAuthorized]);
-
+  // 창 닫기/탭 종료 시 sendBeacon으로 WINDOW_CLOSE 로그를 전송한다.
+  // adminId는 위변조 가능한 클라이언트 값 대신 서버의 httpOnly 쿠키 세션으로 매핑하므로 생략한다.
   useEffect(() => {
     if (!isAuthorized) return;
 
     const handleBeforeUnload = () => {
       const payload = JSON.stringify({
-        adminId: adminIdRef.current || 'ADMIN',
         actionType: 'WINDOW_CLOSE',
         path: window.location.pathname,
       });
@@ -138,7 +136,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-screen w-screen bg-slate-100 overflow-hidden relative">
-      {/* 모바일 메뉴 열림 시 배경 */}
+      {/* 모바일에서 사이드바가 열렸을 때 배경 딤 처리 */}
       {isSidebarOpen && (
         <div
           onClick={toggleSidebar}
