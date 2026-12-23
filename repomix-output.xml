@@ -48,6 +48,8 @@ app/
       page.tsx
     courts/
       page.tsx
+    guests/
+      page.tsx
     member-attendance/
       page.tsx
     member-delete/
@@ -84,6 +86,7 @@ docs/
   HELP.md
   README.md
 lib/
+  cron-run-log.ts
   gathering-close.ts
   kakao-notify.ts
   kakao-token-store.ts
@@ -109,6 +112,685 @@ vercel.json
 
 <files>
 This section contains the contents of the repository's files.
+
+<file path="app/admin/guests/page.tsx">
+'use client';
+
+import { useState, useEffect, useMemo } from 'react';
+import { supabase } from '../../../lib/supabase';
+import CustomPopup, { PopupState } from '../../components/CustomPopup';
+
+interface GatheringMeta {
+  id: string;
+  gathering_date: string;
+  location: string;
+}
+
+interface GuestAttendanceRow {
+  id: string;
+  name: string;
+  age: string | null;
+  gender: string | null;
+  grade: string | null;
+  gathering_id: string | null;
+  attended_date: string;
+  created_at: string;
+  location?: string | null;
+}
+
+interface GuestSummary {
+  key: string;
+  name: string;
+  gender: string;
+  latestGrade: string;
+  age: string;
+  visitCount: number;
+  lastVisitedDate: string;
+  locations: string[];
+  rows: GuestAttendanceRow[];
+}
+
+type SortField = 'name' | 'gender' | 'grade' | 'visitCount' | 'lastVisitedDate';
+type SortOrder = 'asc' | 'desc' | null;
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+function formatDateWithWeekday(dateStr?: string): string {
+  if (!dateStr) return '-';
+  const clean = dateStr.slice(0, 10);
+  const parsed = new Date(`${clean}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return clean;
+  return `${clean} (${WEEKDAYS[parsed.getDay()]})`;
+}
+
+export default function GuestManagementPage() {
+  const [rows, setRows] = useState<GuestAttendanceRow[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // 검색 입력 상태
+  const [inputName, setInputName] = useState('');
+  const [inputGender, setInputGender] = useState('all');
+  const [inputGrade, setInputGrade] = useState('all');
+  const [inputMonth, setInputMonth] = useState('');
+
+  // 적용된 검색 상태
+  const [searchName, setSearchName] = useState('');
+  const [searchGender, setSearchGender] = useState('all');
+  const [searchGrade, setSearchGrade] = useState('all');
+  const [searchMonth, setSearchMonth] = useState('');
+
+  // 정렬 및 페이징
+  const [sortField, setSortField] = useState<SortField | null>(null);
+  const [sortOrder, setSortOrder] = useState<SortOrder>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(20);
+
+  // 방문 횟수 클릭 시 열리는 상세 정보 팝업 상태
+  const [selectedGuest, setSelectedGuest] = useState<GuestSummary | null>(null);
+
+  const [popup, setPopup] = useState<PopupState>({
+    isOpen: false,
+    type: 'alert',
+    title: '',
+    message: '',
+    onConfirm: () => {},
+  });
+
+  const showPopup = (
+    type: 'alert' | 'confirm',
+    title: string,
+    message: string,
+    onConfirm: () => void = closePopup
+  ) => {
+    setPopup({ isOpen: true, type, title, message, onConfirm });
+  };
+  const closePopup = () => setPopup((prev) => ({ ...prev, isOpen: false }));
+
+  useEffect(() => {
+    fetchGuestAttendances();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedGuest) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedGuest(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedGuest]);
+
+  // gathering_id가 text 컬럼(FK 없음)이므로 조인 대신 gatherings를 별도 조회해 Map으로 매핑
+  const fetchGuestAttendances = async () => {
+    setIsLoading(true);
+
+    const [{ data: guestData, error: guestError }, { data: gatheringData, error: gatheringError }] =
+      await Promise.all([
+        supabase
+          .from('guest_attendances')
+          .select('id, name, age, gender, grade, gathering_id, attended_date, created_at')
+          .order('attended_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .limit(3000),
+        supabase.from('gatherings').select('id, gathering_date, location'),
+      ]);
+
+    if (guestError) {
+      console.error('게스트 출석 조회 에러:', guestError);
+      showPopup('alert', '조회 실패', '게스트 기록을 불러오는 중 오류가 발생했습니다.');
+      setIsLoading(false);
+      return;
+    }
+
+    if (gatheringError) {
+      console.error('정모 메타 조회 에러:', gatheringError);
+    }
+
+    const gatheringMap = new Map<string, GatheringMeta>();
+    for (const g of (gatheringData as GatheringMeta[] | null) ?? []) {
+      gatheringMap.set(String(g.id), g);
+    }
+
+    const merged: GuestAttendanceRow[] = ((guestData as GuestAttendanceRow[] | null) ?? []).map(
+      (row) => ({
+        ...row,
+        location: row.gathering_id
+          ? gatheringMap.get(String(row.gathering_id))?.location ?? null
+          : null,
+      })
+    );
+
+    setRows(merged);
+    setIsLoading(false);
+  };
+
+  const handleSearch = () => {
+    setSearchName(inputName.trim());
+    setSearchGender(inputGender);
+    setSearchGrade(inputGrade);
+    setSearchMonth(inputMonth);
+    setCurrentPage(1);
+  };
+
+  const handleReset = () => {
+    setInputName('');
+    setInputGender('all');
+    setInputGrade('all');
+    setInputMonth('');
+    setSearchName('');
+    setSearchGender('all');
+    setSearchGrade('all');
+    setSearchMonth('');
+    setCurrentPage(1);
+  };
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      if (sortOrder === 'asc') setSortOrder('desc');
+      else if (sortOrder === 'desc') {
+        setSortField(null);
+        setSortOrder(null);
+      }
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
+    }
+  };
+
+  // 동일 게스트(이름 + 성별) 기준 방문 집계
+  const guestSummaries = useMemo<GuestSummary[]>(() => {
+    const filteredRows = searchMonth
+      ? rows.filter((r) => (r.attended_date || '').startsWith(searchMonth))
+      : rows;
+
+    const map = new Map<string, GuestAttendanceRow[]>();
+    for (const row of filteredRows) {
+      const key = `${row.name.trim()}_${row.gender || ''}`;
+      const list = map.get(key) ?? [];
+      list.push(row);
+      map.set(key, list);
+    }
+
+    const result: GuestSummary[] = [];
+    map.forEach((list, key) => {
+      const sorted = [...list].sort(
+        (a, b) => new Date(b.attended_date).getTime() - new Date(a.attended_date).getTime()
+      );
+      const latest = sorted[0];
+      const locations = Array.from(
+        new Set(
+          sorted
+            .map((r) => r.location)
+            .filter((loc): loc is string => Boolean(loc))
+        )
+      );
+
+      result.push({
+        key,
+        name: latest.name,
+        gender: latest.gender || '-',
+        latestGrade: latest.grade || 'F',
+        age: latest.age || '',
+        visitCount: sorted.length,
+        lastVisitedDate: (latest.attended_date || '').slice(0, 10),
+        locations,
+        rows: sorted,
+      });
+    });
+
+    return result;
+  }, [rows, searchMonth]);
+
+  const filteredGuests = useMemo(() => {
+    let list = guestSummaries.filter((g) => {
+      if (searchName && !g.name.toLowerCase().includes(searchName.toLowerCase())) return false;
+      if (searchGender !== 'all' && g.gender !== searchGender) return false;
+      if (searchGrade !== 'all' && g.latestGrade !== searchGrade) return false;
+      return true;
+    });
+
+    if (sortField && sortOrder) {
+      const dir = sortOrder === 'asc' ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        if (sortField === 'visitCount') {
+          return (a.visitCount - b.visitCount) * dir;
+        }
+
+        const valA =
+          sortField === 'name'
+            ? a.name
+            : sortField === 'gender'
+            ? a.gender
+            : sortField === 'grade'
+            ? a.latestGrade
+            : a.lastVisitedDate;
+
+        const valB =
+          sortField === 'name'
+            ? b.name
+            : sortField === 'gender'
+            ? b.gender
+            : sortField === 'grade'
+            ? b.latestGrade
+            : b.lastVisitedDate;
+
+        return valA.localeCompare(valB, 'ko') * dir;
+      });
+    } else {
+      list = [...list].sort((a, b) => {
+        if (b.visitCount !== a.visitCount) return b.visitCount - a.visitCount;
+        return b.lastVisitedDate.localeCompare(a.lastVisitedDate);
+      });
+    }
+
+    return list;
+  }, [guestSummaries, searchName, searchGender, searchGrade, sortField, sortOrder]);
+
+  const hasActiveFilter =
+    searchName !== '' || searchGender !== 'all' || searchGrade !== 'all' || searchMonth !== '';
+  const totalPages = Math.ceil(filteredGuests.length / itemsPerPage) || 1;
+  const startIndex = (currentPage - 1) * itemsPerPage;
+  const currentGuests = filteredGuests.slice(startIndex, startIndex + itemsPerPage);
+
+  const selectedGrades = useMemo(() => {
+    if (!selectedGuest) return [];
+    return Array.from(
+      new Set(selectedGuest.rows.map((r) => `${r.grade || 'F'}조`))
+    );
+  }, [selectedGuest]);
+
+  return (
+    <div className="p-6 w-full flex-1 overflow-y-auto space-y-6 bg-slate-50 min-h-screen">
+      <div className="mb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight">게스트 관리</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            현장 등록 및 정모 마감으로 누적된 게스트 방문 이력을 조회합니다. 방문 횟수를 누르면 상세 이력을 볼 수 있습니다.
+          </p>
+        </div>
+        <div className="flex gap-2 w-full md:w-auto">
+          <button
+            onClick={handleReset}
+            className="flex-1 md:flex-none px-4 py-2 bg-white border border-slate-200 text-slate-600 text-sm font-bold rounded-lg hover:bg-slate-50 shadow-sm transition-colors whitespace-nowrap"
+          >
+            초기화
+          </button>
+          <button
+            onClick={handleSearch}
+            className="flex-1 md:flex-none px-5 py-2 bg-indigo-600 text-white text-sm font-bold rounded-lg hover:bg-indigo-700 shadow-sm transition-colors whitespace-nowrap"
+          >
+            조회
+          </button>
+        </div>
+      </div>
+
+      {/* 다중 검색 */}
+      <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 mb-6">
+        <h2 className="text-sm font-bold text-slate-700 mb-4">상세 검색</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="flex flex-col">
+            <span className="text-xs font-bold text-slate-500 mb-1 ml-1">이름</span>
+            <input
+              type="text"
+              placeholder="게스트 이름 입력"
+              value={inputName}
+              onChange={(e) => setInputName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSearch();
+              }}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <div className="flex flex-col">
+            <span className="text-xs font-bold text-slate-500 mb-1 ml-1">방문 월</span>
+            <input
+              type="month"
+              value={inputMonth}
+              onChange={(e) => setInputMonth(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+          <div className="flex flex-col">
+            <span className="text-xs font-bold text-slate-500 mb-1 ml-1">성별</span>
+            <select
+              value={inputGender}
+              onChange={(e) => setInputGender(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">전체</option>
+              <option value="남">남</option>
+              <option value="여">여</option>
+            </select>
+          </div>
+          <div className="flex flex-col">
+            <span className="text-xs font-bold text-slate-500 mb-1 ml-1">최근 급수</span>
+            <select
+              value={inputGrade}
+              onChange={(e) => setInputGrade(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">전체</option>
+              {['A', 'B', 'C', 'D', 'E', 'F'].map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl}조
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* 카운트 및 페이지 크기 */}
+      <div className="flex flex-col md:flex-row justify-between items-center mb-4 gap-4">
+        <div className="text-slate-700 font-bold text-lg">
+          총 게스트 인원 : <span className="text-indigo-600">{guestSummaries.length}</span> 명
+          {hasActiveFilter && (
+            <span className="text-sm text-slate-400 ml-2">(조회 결과: {filteredGuests.length}명)</span>
+          )}
+        </div>
+        <select
+          value={itemsPerPage}
+          onChange={(e) => {
+            setItemsPerPage(Number(e.target.value));
+            setCurrentPage(1);
+          }}
+          className="w-full md:w-auto px-3 py-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-700 shadow-sm text-sm"
+        >
+          <option value={10}>10명씩 보기</option>
+          <option value={20}>20명씩 보기</option>
+          <option value={50}>50명씩 보기</option>
+        </select>
+      </div>
+
+      {/* 테이블 */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden overflow-x-auto">
+        <table className="w-full min-w-[820px] table-fixed text-center whitespace-nowrap">
+          <colgroup>
+            {['w-16', 'w-44', 'w-24', 'w-24', 'w-32', 'w-36', 'w-auto'].map((w, i) => (
+              <col key={i} className={w} />
+            ))}
+          </colgroup>
+          <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 text-sm select-none">
+            <tr>
+              <th className="px-3 py-4 font-bold">No</th>
+              <th
+                onClick={() => handleSort('name')}
+                className="px-4 py-4 font-bold cursor-pointer hover:text-indigo-600"
+              >
+                이름 {sortField === 'name' && (sortOrder === 'asc' ? '▲' : '▼')}
+              </th>
+              <th
+                onClick={() => handleSort('gender')}
+                className="px-4 py-4 font-bold cursor-pointer hover:text-indigo-600"
+              >
+                성별 {sortField === 'gender' && (sortOrder === 'asc' ? '▲' : '▼')}
+              </th>
+              <th
+                onClick={() => handleSort('grade')}
+                className="px-4 py-4 font-bold cursor-pointer hover:text-indigo-600"
+              >
+                급수 {sortField === 'grade' && (sortOrder === 'asc' ? '▲' : '▼')}
+              </th>
+              <th
+                onClick={() => handleSort('visitCount')}
+                className="px-4 py-4 font-bold cursor-pointer hover:text-indigo-600"
+              >
+                방문 횟수 {sortField === 'visitCount' && (sortOrder === 'asc' ? '▲' : '▼')}
+              </th>
+              <th
+                onClick={() => handleSort('lastVisitedDate')}
+                className="px-4 py-4 font-bold cursor-pointer hover:text-indigo-600"
+              >
+                최근 방문일 {sortField === 'lastVisitedDate' && (sortOrder === 'asc' ? '▲' : '▼')}
+              </th>
+              <th className="px-4 py-4 font-bold text-left">방문 체육관</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {isLoading ? (
+              <tr>
+                <td colSpan={7} className="px-6 py-16 text-center text-slate-400 font-medium">
+                  게스트 데이터를 불러오는 중입니다...
+                </td>
+              </tr>
+            ) : currentGuests.length > 0 ? (
+              currentGuests.map((guest, idx) => (
+                <tr key={guest.key} className="hover:bg-slate-50/50 transition-colors">
+                  <td className="px-3 py-4 font-bold text-slate-400 text-xs">
+                    {startIndex + idx + 1}
+                  </td>
+                  <td className="px-4 py-4 font-bold text-slate-800 truncate">{guest.name}</td>
+                  <td className="px-4 py-4">
+                    <span
+                      className={`text-xs font-bold px-2 py-1 rounded ${
+                        guest.gender === '남'
+                          ? 'text-blue-700 bg-blue-100'
+                          : 'text-yellow-800 bg-yellow-100'
+                      }`}
+                    >
+                      {guest.gender}
+                    </span>
+                  </td>
+                  <td className="px-4 py-4 font-bold text-slate-700">{guest.latestGrade}조</td>
+                  <td className="px-4 py-4">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGuest(guest)}
+                      title="상세 방문 이력 보기"
+                      className="inline-flex items-center justify-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 hover:bg-emerald-200 transition-colors cursor-pointer"
+                    >
+                      {guest.visitCount}회
+                    </button>
+                  </td>
+                  <td className="px-4 py-4 text-sm text-slate-600 font-medium">
+                    {guest.lastVisitedDate || '-'}
+                  </td>
+                  <td
+                    className="px-4 py-4 text-left text-sm text-slate-600 truncate"
+                    title={guest.locations.join(', ')}
+                  >
+                    {guest.locations.length > 0 ? guest.locations.join(', ') : '-'}
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={7} className="px-6 py-16 text-center text-slate-400 font-medium">
+                  {hasActiveFilter
+                    ? '검색 조건에 맞는 게스트가 없습니다.'
+                    : '등록된 게스트 기록이 없습니다.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* 페이지네이션 (10단위 블록) */}
+      {totalPages > 1 && (() => {
+        const pageBlock = 10;
+        const currentBlock = Math.ceil(currentPage / pageBlock);
+        const startPage = (currentBlock - 1) * pageBlock + 1;
+        const endPage = Math.min(startPage + pageBlock - 1, totalPages);
+
+        return (
+          <div className="flex justify-center items-center gap-2 mt-6">
+            <button
+              onClick={() => setCurrentPage(1)}
+              disabled={currentPage === 1}
+              className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
+              title="처음으로"
+            >
+              &lt;&lt;
+            </button>
+            <button
+              onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
+              disabled={currentPage === 1}
+              className="px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
+            >
+              이전
+            </button>
+
+            <div className="flex gap-1">
+              {Array.from({ length: endPage - startPage + 1 }, (_, i) => startPage + i).map((page) => (
+                <button
+                  key={page}
+                  onClick={() => setCurrentPage(page)}
+                  className={`w-10 h-10 rounded-lg text-sm font-bold transition-colors ${
+                    currentPage === page
+                      ? 'bg-indigo-600 text-white shadow-md'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {page}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
+              disabled={currentPage === totalPages}
+              className="px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
+            >
+              다음
+            </button>
+            <button
+              onClick={() => setCurrentPage(totalPages)}
+              disabled={currentPage === totalPages}
+              className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
+              title="마지막으로"
+            >
+              &gt;&gt;
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* 방문 횟수 클릭 시 노출되는 상세 정보 팝업 */}
+      {selectedGuest && (
+        <div
+          className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center z-40 p-4"
+          onClick={() => setSelectedGuest(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[82vh] border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* 헤더 */}
+            <div className="px-6 py-4 bg-gradient-to-r from-indigo-50/90 to-slate-50 border-b border-slate-200 flex items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-lg font-extrabold text-slate-800">{selectedGuest.name}</h3>
+                  <span
+                    className={`text-xs font-bold px-2 py-0.5 rounded-md ${
+                      selectedGuest.gender === '남'
+                        ? 'text-blue-700 bg-blue-100'
+                        : 'text-yellow-800 bg-yellow-100'
+                    }`}
+                  >
+                    {selectedGuest.gender}
+                  </span>
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700">
+                    최근 {selectedGuest.latestGrade}조
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 font-medium">
+                  방문 날짜별 출석 내역 (최신순)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedGuest(null)}
+                aria-label="상세 팝업 닫기"
+                className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* 요약 카드 3칸 */}
+            <div className="grid grid-cols-3 gap-3 px-6 py-4 bg-slate-50/70 border-b border-slate-100">
+              <div className="bg-white rounded-xl border border-slate-200/80 px-3.5 py-2.5">
+                <div className="text-[11px] font-bold text-slate-400">누적 방문</div>
+                <div className="text-base font-extrabold text-emerald-700 mt-0.5">
+                  {selectedGuest.visitCount}회
+                </div>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/80 px-3.5 py-2.5">
+                <div className="text-[11px] font-bold text-slate-400">최근 방문일</div>
+                <div className="text-sm font-extrabold text-slate-800 mt-1 truncate">
+                  {selectedGuest.lastVisitedDate || '-'}
+                </div>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200/80 px-3.5 py-2.5">
+                <div className="text-[11px] font-bold text-slate-400">기록된 급수</div>
+                <div className="text-sm font-extrabold text-slate-800 mt-1 truncate">
+                  {selectedGrades.length > 0 ? selectedGrades.join(', ') : '-'}
+                </div>
+              </div>
+            </div>
+
+            {/* 방문 체육관 태그 */}
+            {selectedGuest.locations.length > 0 && (
+              <div className="px-6 py-3 border-b border-slate-100 flex items-center gap-2 flex-wrap bg-white">
+                <span className="text-[11px] font-bold text-slate-400 mr-1">방문 장소</span>
+                {selectedGuest.locations.map((loc) => (
+                  <span
+                    key={loc}
+                    className="text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200/80 px-2.5 py-0.5 rounded-full"
+                  >
+                    {loc}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* 일자별 이력 리스트 */}
+            <div className="p-5 overflow-y-auto space-y-2.5 bg-slate-50/40">
+              {selectedGuest.rows.map((r, idx) => (
+                <div
+                  key={r.id}
+                  className="bg-white rounded-xl border border-slate-200/80 px-4 py-3 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-500 text-xs font-extrabold flex items-center justify-center shrink-0">
+                      {selectedGuest.rows.length - idx}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-800">
+                        {formatDateWithWeekday(r.attended_date)}
+                      </div>
+                      <div className="text-xs text-slate-500 truncate mt-0.5">
+                        {r.location || '장소 미기록'}
+                        {r.age && r.age !== '1' ? ` · ${r.age}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded ${
+                        r.gender === '남'
+                          ? 'text-blue-700 bg-blue-50 border border-blue-200/70'
+                          : 'text-yellow-800 bg-yellow-50 border border-yellow-200/70'
+                      }`}
+                    >
+                      {r.gender || '-'}
+                    </span>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {r.grade || 'F'}조
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CustomPopup popup={popup} onClose={closePopup} />
+    </div>
+  );
+}
+</file>
 
 <file path="app/api/admin/close-gathering/route.ts">
 import { NextResponse } from 'next/server';
@@ -231,71 +913,67 @@ export default function RootLayout({
 }
 </file>
 
-<file path="docs/HELP.md">
-# 정모 마감 구조 및 운영 가이드 (HELP)
+<file path="lib/cron-run-log.ts">
+// 자동 마감(AUTO_CLOSE) 진단 이력을 Supabase cron_run_logs 테이블에 기록하는 모듈
+import { supabaseAdmin } from './supabaseAdmin';
 
-이 문서는 **badminton-app**의 수동 마감(`MANUAL_CLOSE`)과 자동 마감(`AUTO_CLOSE`)을 별도 진입점(API 라우트)으로 분리해 설계한 이유와, 카카오 토큰 DB 저장 구조 및 운영 시 확인 사항을 정리한 가이드입니다.
+export type CronRunStatus =
+  | 'UNAUTHORIZED'          // CRON_SECRET 인증 실패 (401)
+  | 'SKIPPED_NO_PLAYERS'    // players 테이블에 행이 없어 마감 생략
+  | 'CLOSED'                // 정모 마감 및 출석/초기화 완료
+  | 'DUPLICATE'             // 당일 정모 이미 존재 (409)
+  | 'ERROR';                // 조회/저장/초기화 등 마감 본문 예외
 
-## 1. 핵심 구조 요약
+export interface CronRunLogInput {
+  jobName?: string;              // 작업 식별자 (기본값: 'auto-close')
+  dateKst: string;               // KST 기준 일자 (YYYY-MM-DD)
+  startedAtKst: string;          // Cron 진입 시각 (YYYY-MM-DD HH:mm:ss)
+  status: CronRunStatus;         // 실행 결과 상태
+  playersCount?: number;         // 실행 시점 players 총 행 수
+  courtsCount?: number;          // 실행 시점 courts 총 행 수
+  forcedEndedCourts?: number;    // 자동 마감으로 강제 종료한 코트 수
+  tokenRefreshed?: boolean;      // 401 이후 카카오 토큰 갱신 성공 여부
+  retryAttempted?: boolean;      // 401로 인해 재시도 경로에 진입했는지 여부
+  retryOk?: boolean | null;      // 재시도(2차 postMemo) 성공 여부 (미시도 시 null)
+  notifyOk?: boolean | null;     // 최종 카카오 알림 발송 성공 여부
+  errorMessage?: string | null;  // 실패/갱신 오류 상세 메시지
+  ipAddress: string;             // 요청 워커/클라이언트 IP
+  userAgent: string;             // 요청 User-Agent
+}
 
-실제 마감 데이터 처리 로직(중복 정모 확인, 출석 집계, 당일 선수 초기화, 로그 기록, 카카오 알림)은 공통 코어 함수에 하나로 모아 두고, 외부 진입점(API 라우트)만 분리한 구조입니다.
+// UTC 시각을 KST(UTC+9) 문자열(YYYY-MM-DD HH:mm:ss)로 변환
+export function formatKstTimestamp(date = new Date()): string {
+  return new Date(date.getTime() + 9 * 60 * 60 * 1000)
+    .toISOString()
+    .replace('T', ' ')
+    .slice(0, 19);
+}
 
-* **공통 코어 로직**: `lib/gathering-close.ts` (`executeGatheringClose`)
-* **알림 발송 및 갱신**: `lib/kakao-notify.ts` (`sendKakaoCloseNotification`, `notifyCloseSafe`)
-* **동적 토큰 저장소**: `lib/kakao-token-store.ts` (`loadKakaoTokens`, `saveKakaoTokens`)
-* **수동 마감 진입점**: `app/api/admin/close-gathering/route.ts` (`/admin/courts` 화면의 **오늘의 정모 종료** 버튼)
-* **자동 마감 진입점**: `app/api/cron/auto-close/route.ts` (`vercel.json`의 23:00 KST Cron 스케줄)
+// 진단 로그 저장 실패가 본문 마감 응답을 깨뜨리지 않도록 console.error로만 처리
+export async function insertCronRunLog(input: CronRunLogInput): Promise<void> {
+  const { error } = await supabaseAdmin.from('cron_run_logs').insert([
+    {
+      job_name: input.jobName ?? 'auto-close',
+      date_kst: input.dateKst,
+      started_at_kst: input.startedAtKst,
+      status: input.status,
+      players_count: input.playersCount ?? 0,
+      courts_count: input.courtsCount ?? 0,
+      forced_ended_courts: input.forcedEndedCourts ?? 0,
+      token_refreshed: input.tokenRefreshed ?? false,
+      retry_attempted: input.retryAttempted ?? false,
+      retry_ok: input.retryOk ?? null,
+      notify_ok: input.notifyOk ?? null,
+      error_message: input.errorMessage ?? null,
+      ip_address: input.ipAddress,
+      user_agent: input.userAgent,
+    },
+  ]);
 
-## 2. 수동 마감과 자동 마감을 분리한 이유
-
-### ① 인증 및 보안 경계 분리
-
-* **수동 마감 (`MANUAL_CLOSE`)**: 브라우저에서 요청하므로 `admin_session` 쿠키와 DB 세션 만료 여부를 검증합니다.
-* **자동 마감 (`AUTO_CLOSE`)**: 브라우저 세션이 없는 서버 스케줄러(Vercel Cron)가 호출하므로 `Authorization: Bearer ${CRON_SECRET}` 토큰으로 인증합니다.
-
-### ② 마감 정책과 예외 처리 차이
-
-* **수동 마감**: 진행 중인 코트(`activeCourts.length > 0`)가 있으면 `409 active_games_exist`를 반환해 운영자가 경기 종료 여부를 직접 확인하도록 막습니다.
-* **자동 마감**: 로비 대기 선수 존재 여부(`requireLobbyPlayers: true`)를 먼저 확인한 뒤, 23:00 시점에 남아 있는 진행 중 코트와 선수를 선종료 처리하고 당일 정모를 마감합니다.
-
-### ③ 감사 로그 및 알림 문맥 분리
-
-* `admin_access_logs`에 기록되는 행위자(`admin_id` vs `SYSTEM_CRON`)와 액션 타입(`MANUAL_CLOSE` vs `AUTO_CLOSE`)이 명확히 구분됩니다.
-* 카카오톡 **'나에게 보내기'** 알림 문구도 `[수동 마감(버튼)]`과 `[자동 마감(23:00)]`으로 나뉘어 어떤 경로로 실행되었는지 즉시 파악할 수 있습니다.
-
-### ④ 장애 격리와 응답 성격 분리
-
-* **수동 마감**: 관리자 UI에서 즉시 HTTP 상태 코드(`httpStatus`)와 팝업 피드백을 받아야 합니다.
-* **자동 마감**: 무인증 호출 차단 및 중복 실행 방지가 최우선이며, 실행 결과는 `/admin/access-logs`와 카카오톡 알림으로 사후 확인합니다.
-
-## 3. 한눈에 비교하기
-
-| 구분 | 수동 마감 (`MANUAL_CLOSE`) | 자동 마감 (`AUTO_CLOSE`) |
-| :--- | :--- | :--- |
-| **API 경로** | `/api/admin/close-gathering` (`POST`) | `/api/cron/auto-close` (`GET`) |
-| **호출 주체** | 관리자 화면 (`/admin/courts`) | Vercel Cron (`0 14 * * *` UTC = 23:00 KST) |
-| **인증 방식** | `admin_session` httpOnly 쿠키 + DB 세션 검증 | `CRON_SECRET` Bearer 토큰 |
-| **진행 중 경기 처리** | 마감 불가 (`409 active_games_exist`) | 강제 선종료 후 마감 진행 |
-| **대기 선수 확인** | 전체 참여 선수 0명 여부만 확인 | 로비(`lobby`) 선수 1명 이상 존재 시 실행 |
-| **로그 행위자** | 로그인한 관리자 ID | `SYSTEM_CRON` |
-| **결과 확인 위치** | 화면 팝업, `/admin/access-logs`, 카카오톡 | `/admin/access-logs`, 카카오톡 |
-
-## 4. 카카오 토큰 DB 저장 및 자동 갱신 구조
-
-Vercel 환경 변수는 런타임에 코드로 덮어쓸 수 없기 때문에, **고정 키**와 **동적 토큰**의 저장 위치를 분리했습니다.
-
-* **Vercel 환경 변수(고정값)**: `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`
-* **Supabase DB `kakao_tokens` 테이블(동적 값)**: `access_token`(6시간), `refresh_token`(약 60일)
-  * RLS를 활성화하고 별도 정책을 두지 않아 서버(`supabaseAdmin`)만 접근합니다.
-  * 알림 발송 시 `loadKakaoTokens()`로 DB에서 토큰을 읽으며, DB가 비어 있을 때만 `process.env`를 초기 fallback으로 사용합니다.
-  * `401` 만료 응답 시 `refresh_token`과 `KAKAO_CLIENT_SECRET`으로 재발급하고 `saveKakaoTokens()`로 DB를 즉시 갱신합니다.
-  * `refresh_token` 자체 만료(약 60일)나 계정 연결 해제 시에만 최초 1회 재발급해 DB에 다시 넣어 주면 됩니다.
-
-## 5. 운영 체크리스트
-
-1. **수동 마감 테스트**: 진행 중인 코트가 없는 상태에서 `/admin/courts` → **오늘의 정모 종료** 클릭 → 카카오톡 수신 및 `/admin/access-logs`의 `MANUAL_CLOSE` 로그 확인.
-2. **자동 마감 테스트**: 당일 중복 정모가 없는 상태에서 23:00 KST 자동 실행 결과 확인(또는 `/api/cron/auto-close` 수동 호출) → `AUTO_CLOSE` 로그 및 카카오톡 수신 확인.
-3. **카카오 토큰 갱신 확인**: Supabase `kakao_tokens` 테이블(`id = 'default'`)에 초기 토큰이 저장되어 있고 RLS가 활성화되어 있는지 확인하며, 만료 갱신 후 `updated_at`이 갱신되는지 점검합니다.
+  if (error) {
+    console.error('[cron-run-log] insert failed:', error.message);
+  }
+}
 </file>
 
 <file path="lib/kakao-token-store.ts">
@@ -631,54 +1309,6 @@ export async function POST(request: Request) {
 }
 </file>
 
-<file path="app/api/cron/auto-close/route.ts">
-import { NextResponse } from 'next/server';
-import { headers } from 'next/headers';
-import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
-import { executeGatheringClose, getClientIp, getKstDateString } from '../../../../lib/gathering-close';
-
-export async function GET(request: Request) {
-  const headersList = await headers();
-  const ip = getClientIp(headersList);
-  const userAgent = headersList.get('user-agent') || 'vercel-cron';
-
-  const authHeader = request.headers.get('authorization');
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    await supabaseAdmin.from('admin_access_logs').insert([
-      {
-        admin_id: 'SYSTEM_CRON',
-        status: 'FAILED',
-        action_type: 'AUTO_CLOSE',
-        path: '/api/cron/auto-close',
-        ip_address: ip,
-        user_agent: userAgent,
-        failure_reason: 'Cron 인증 토큰 불일치',
-      },
-    ]);
-    return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
-  }
-
-  const result = await executeGatheringClose({
-    source: 'AUTO_CLOSE',
-    actorId: 'SYSTEM_CRON',
-    path: '/api/cron/auto-close',
-    ipAddress: ip,
-    userAgent,
-    requireLobbyPlayers: true,
-  });
-
-  const { httpStatus, ...body } = result;
-  return NextResponse.json(
-    {
-      ...body,
-      dateStr: body.dateStr ?? getKstDateString(),
-    },
-    { status: httpStatus }
-  );
-}
-</file>
-
 <file path="app/components/AdminActivityTracker.tsx">
 'use client';
 
@@ -800,740 +1430,6 @@ export default function CustomPopup({ popup, onClose }: CustomPopupProps) {
       </div>
     </div>
   );
-}
-</file>
-
-<file path="docs/README.md">
-# 🏸 배드민턴 클럽 관리 시스템 (badminton-app)
-
-배드민턴 소모임의 **실시간 코트/대기 배정**, **정모 일정 및 출석 기록 관리**, **회원/탈퇴자 명단 관리**, **자동/수동 정모 마감 및 카카오톡 알림**, **관리자 보안·활동 로그 추적**을 한 곳에서 운영하는 웹 애플리케이션입니다.
-
-## 1. 프로젝트 목적
-
-* **현장 운영 자동화**: 정모 현장에서 수기·엑셀로 하던 코트 배정, 대기 순번 관리, 경기 시간 타이머, 게스트 현장 등록을 실시간 웹 화면으로 전환합니다.
-* **공정한 게임 배분**: 누적 게임 수, 마지막 경기 종료 시각(휴식 시간), 급수·성별 밸런스, 중복 파트너 횟수를 고려한 **4인 추천 매칭**으로 편중 없는 게임 운영을 돕습니다.
-* **회원 및 출석 데이터 통합**: 수동 마감 버튼 또는 매일 23:00(KST) Vercel Cron 자동 마감을 통해 현장 참여 데이터를 기반으로 정회원·게스트 출석을 집계하고, 카카오톡 **'나에게 보내기'** 알림으로 결과를 즉시 공유합니다.
-* **안전한 관리자 운영**: `httpOnly` 쿠키 기반 세션 인증, 미들웨어 접근 차단, 브루트포스 방어, 모든 주요 CRUD 및 마감 활동 로그 기록을 통해 운영 보안을 강화합니다.
-
-## 2. 기술 스택 (Tech Stack)
-
-| 구분 | 사용 기술 / 버전 | 용도 |
-| :--- | :--- | :--- |
-| **Framework** | Next.js `16.2.12` (App Router) | 풀스택 웹 프레임워크 및 API Route Handlers |
-| **Language** | TypeScript `5` | 정적 타입 정의 (`Player`, `Court` 등) |
-| **UI / Styling** | React `19.2.4`, Tailwind CSS `4` | 반응형 UI 및 컴포넌트 기반 화면 구성 |
-| **Hosting / Server** | Vercel (Serverless Functions) | 프로덕션 배포, 서버리스 API 실행, 환경 변수 관리 |
-| **Database / Realtime** | Supabase (`@supabase/supabase-js ^2.110.9`) | PostgreSQL 데이터 저장, 동적 토큰 보관 및 `postgres_changes` 실시간 구독 |
-| **Auth / Security** | `bcryptjs ^3.0.3`, `httpOnly` Cookie, Next.js Middleware | 비밀번호 해시 검증, 세션 토큰 관리, 관리자 경로 보호 |
-| **Automation / Notify** | Vercel Cron (`vercel.json`), Kakao REST API (`talk_message`) | 23:00 KST 자동 마감 스케줄링 및 카카오 '나에게 보내기' 알림 |
-
-## 3. 프로젝트 디렉토리 구조
-
-```text
-badminton-app/
-├── app/
-│   ├── page.tsx                       # 사용자용 실시간 코트 현황판 & 관리자 로그인 모달
-│   ├── layout.tsx                     # 루트 레이아웃 (Geist 폰트, 글로벌 CSS)
-│   ├── globals.css                    # Tailwind CSS 설정
-│   ├── types/
-│   │   └── index.ts                   # 공통 타입 (Player, Court)
-│   ├── components/
-│   │   ├── CourtSection.tsx           # 코트/대기/레슨/종료 슬롯 보드 (관리자/사용자 공용)
-│   │   ├── LobbyPanel.tsx             # 게스트 현장 등록 폼 & 로비 대기 선수 패널
-│   │   ├── CustomPopup.tsx            # 공통 알림/확인 팝업 모달
-│   │   └── AdminActivityTracker.tsx   # 브라우저 창 닫기(WINDOW_CLOSE) 감지 컴포넌트
-│   ├── admin/
-│   │   ├── layout.tsx                 # 관리자 공통 레이아웃 (세션 검증, 사이드바, 로그아웃)
-│   │   ├── courts/page.tsx            # 코트 및 대기 배정 (드래그&드롭, 실행 취소, 추천 매칭, 정모 마감)
-│   │   ├── members/page.tsx           # 회원 명단 관리 (다중 검색, 즐겨찾기, 등록/수정/삭제)
-│   │   ├── attendance/page.tsx        # 정모 일정 관리 (일정 CRUD, 참석 명단 조회/수정)
-│   │   ├── member-attendance/page.tsx # 회원별 월간 출석 현황 (달력 팝업, CSV 엑셀 다운로드)
-│   │   ├── member-delete/page.tsx     # 탈퇴 회원 관리 (단일/일괄 복구, 영구 삭제)
-│   │   └── access-logs/page.tsx       # 관리자 접속 및 활동 로그 통합 조회
-│   └── api/
-│       ├── admin/
-│       │   ├── login/route.ts         # 관리자 로그인 (bcrypt 검증, 5회 실패 잠금, 쿠키 발급)
-│       │   ├── auth/route.ts          # 세션 유효성 검증(GET) 및 로그아웃(POST)
-│       │   ├── log/route.ts           # 관리자 활동 로그 기록
-│       │   └── close-gathering/
-│       │       └── route.ts           # 수동 정모 마감 API (MANUAL_CLOSE)
-│       └── cron/
-│           └── auto-close/
-│               └── route.ts           # 23:00 KST 자동 정모 마감 Cron API (AUTO_CLOSE)
-├── lib/
-│   ├── supabase.ts                    # 클라이언트용 Supabase (Anon Key)
-│   ├── supabaseAdmin.ts               # 서버 API 전용 Supabase (Service Role Key)
-│   ├── gathering-close.ts             # 자동/수동 마감 공통 코어 로직 (출석 집계, 초기화, 로그, 알림)
-│   ├── kakao-notify.ts                # 카카오 '나에게 보내기' 발송 및 401 만료 시 DB 토큰 갱신
-│   └── kakao-token-store.ts           # Supabase kakao_tokens 테이블 토큰 조회/저장 헬퍼
-├── middleware.ts                      # /admin/:path* 경로 미들웨어 보호
-└── vercel.json                        # Vercel Cron 스케줄 설정 (0 14 * * * UTC = 23:00 KST)
-```
-
-## 4. 주요 기능 상세
-
-### ① 사용자 화면 (`/`)
-
-* **실시간 코트 현황**: Supabase Realtime 구독을 통해 게임 코트와 대기 코트 배정 현황을 실시간으로 표시합니다.
-* **경과 시간 알림**: 진행 중인 게임의 타이머를 표시하며, 15분 경과(`15분+`) 및 20분 경과(`교대`) 상태를 색상 배지로 안내합니다.
-* **내 이름 검색**: 검색어 입력 시 코트 내부의 해당 선수 박스만 강조 표시되어 본인 차례를 빠르게 찾을 수 있습니다.
-* **관리자 로그인 진입**: 우측 하단 `⚙️` 버튼을 통해 관리자 로그인 모달을 호출합니다.
-
-### ② 코트 및 대기 배정 (`/admin/courts`)
-
-* **코트/대기 관리**: 게임 코트·대기 코트 추가 및 삭제(최소 2개 유지, 최대 8개), 코트 이름 실시간 수정.
-* **게스트 현장 등록 & 회원 불러오기**: 게스트는 이름/성별/급수만으로 간편 등록하며, 기존 정회원은 검색 및 즐겨찾기 드로어에서 즉시 로비로 추가합니다.
-* **대기 선수 정렬 및 배정**: 경기 수 오름차순 / 대기 시간 내림차순 / 이름순 정렬, 드래그 앤 드롭 및 클릭 기반 배정.
-* **추천 4인 매칭(`⭐`)**: 대기 상위 풀(최대 10명)에서 성별 균형(남2/여2 우선), 2:2 팀 평균 급수 차이, 중복 파트너 횟수, 누적 경기 수를 계산해 최적 4인 조합을 추천하고 빈 대기 코트에 자동 배정합니다.
-* **대기 코트 단체 이동**: 대기 코트 인원을 게임 코트로 일괄 이동하며, 앞 대기 코트가 비어 있을 때만 뒷 대기 코트 인원을 순차적으로 당깁니다.
-* **실행 취소(Undo)**: 최대 15단계까지 상태 스냅샷을 저장해 코트 추가/삭제, 선수 이동, 추천 배정, 경기 종료 등을 되돌립니다.
-* **경기 타이머 및 수동 정모 마감**: 경기 시작/종료 시 누적 게임 수와 마지막 종료 시각, 중복 파트너 카운트를 갱신합니다. **오늘의 정모 종료** 버튼 클릭 시 `/api/admin/close-gathering`을 호출하여 서버에서 마감 처리 및 카카오 알림을 발송합니다.
-
-### ③ 자동/수동 마감 및 카카오톡 알림 (`lib/gathering-close.ts`, `lib/kakao-notify.ts`, `lib/kakao-token-store.ts`)
-
-* **공통 마감 로직 (`executeGatheringClose`)**: 수동 마감(`/api/admin/close-gathering`)과 자동 마감(`/api/cron/auto-close`)이 동일한 서버 코어 함수를 공유합니다.
-* **Vercel Cron 자동 마감**: `vercel.json`에 `"0 14 * * *"`(UTC, 한국 시간 23:00) 스케줄로 등록되어 있으며, 대기(`lobby`) 선수가 존재할 때만 실행됩니다. 진행 중인 경기가 있으면 선종료 후 정모·출석을 저장합니다.
-* **카카오톡 '나에게 보내기' 알림**: 마감 완료 / 중복 정모 / 실패 시 카카오 메시지 API(`/v2/api/talk/memo/default/send`)로 결과를 전송합니다.
-* **DB 기반 토큰 자동 갱신**: 동적 토큰(`access_token`, `refresh_token`)을 Supabase `kakao_tokens` 테이블에 보관합니다. `401` 만료 시 `KAKAO_REST_API_KEY` 및 `KAKAO_CLIENT_SECRET`으로 재발급한 뒤 새 토큰을 즉시 DB에 `upsert`하여 Vercel 환경 변수 불일치 문제를 방지합니다.
-
-### ④ 회원·정모·출석·탈퇴·로그 관리 (`/admin/*`)
-
-* **회원 명단 관리 (`/admin/members`)**: 이름/생일(월)/성별/급수/가입월/비고/즐겨찾기 다중 검색, 컬럼 정렬, 페이지네이션, 회원 등록·수정·권한(운영진/일반) 변경·즐겨찾기 토글, 삭제(출석 이력이 있으면 `del_type='Y'` 비활성화 처리).
-* **정모 일정 관리 (`/admin/attendance`)**: 정모 일정 등록·수정·삭제, 정모별 참석 정회원/게스트 명단 확인 및 2단 분할 명단 수정 모드.
-* **회원별 출석 관리 (`/admin/member-attendance`)**: 월별 참석 횟수 조회, 지정 횟수 이하 저참석자 필터, 회원별 참석 달력 팝업, 한글 깨짐 방지 BOM 포함 **CSV(엑셀) 다운로드**.
-* **탈퇴 회원 관리 (`/admin/member-delete`)**: 탈퇴자 조회, 단일/체크박스 일괄 복구(재등록 가입일자 지정), 출석 기록 포함 영구 삭제.
-* **로그 관리 (`/admin/access-logs`)**: 로그인/로그아웃/창 닫기/회원·정모 변경 및 **자동 종료(`AUTO_CLOSE`) / 수동 종료(`MANUAL_CLOSE`)** 이력 다중 검색, 접속 IP 및 기기 환경, 상세 사유 조회.
-
-## 5. 데이터베이스(Supabase) 테이블 구성
-
-| 테이블명 | 주요 역할 및 컬럼 |
-| :--- | :--- |
-| **`players`** | 당일 현장 참여 선수 (`id`, `name`, `age`, `gender`, `grade`, `count`, `status`, `role`, `last_game_end_time`) |
-| **`courts`** | 코트 및 슬롯 정보 (`id`, `title`, `type`[`game`/`wait`/`lesson`/`end`], `order_idx`, `start_time`) |
-| **`members`** | 정회원 마스터 (`id`, `name`, `age`, `gender`, `grade`, `role`, `created_at`, `del_type`, `del_reason`, `att_reason`, `is_favorite`) |
-| **`gatherings`** | 정모 일정 (`id`, `gathering_date`, `location`, `start_time`, `memo`) |
-| **`attendances`** | 정회원 출석 기록 (`id`, `gathering_id`, `member_id`, `attended_date`) |
-| **`guest_attendances`** | 게스트 출석 기록 (`id`, `name`, `age`, `gender`, `grade`, `gathering_id`, `attended_date`) |
-| **`admin`** | 관리자 계정 및 세션 (`admin_id`, `admin_pw`[bcrypt], `session_token`, `token_expires_at`) |
-| **`admin_access_logs`** | 접속·활동·마감 감사 로그 (`id`, `admin_id`, `status`, `action_type`, `path`, `ip_address`, `user_agent`, `failure_reason`, `created_at`) |
-| **`kakao_tokens`** | 카카오 OAuth 동적 토큰 보관 (`id`, `access_token`, `refresh_token`, `updated_at`) — RLS 활성화, 서버 전용 |
-
-## 6. 보안 아키텍처
-
-* **1. 미들웨어 1차 접근 차단 (`middleware.ts`)**
-  * 정상 로그인 시 발급되는 `admin_session` 쿠키가 없으면 관리자 페이지(`/admin/:path*`)로 진입할 수 없도록 서버 단계에서 리다이렉트 처리합니다.
-* **2. `httpOnly` 쿠키 기반 세션 관리**
-  * 자바스크립트에서 직접 접근할 수 없는 `httpOnly` 쿠키에 세션 토큰을 저장하고, 서버에서 DB 토큰 일치 및 만료 시간(12시간)을 검증합니다.
-* **3. 무차별 대입(브루트포스) 및 계정 유추 방어**
-  * 5분 내 5회 연속 로그인 실패 시 요청을 차단(`429`)하며, 존재하지 않는 아이디에도 더미 해시(`DUMMY_HASH`) 비교를 수행합니다.
-* **4. 클라이언트 / 서버 Supabase 키 분리**
-  * 관리자 인증·세션 검증·활동 로그 기록·마감 처리·카카오 토큰 저장소는 서버 전용 키(`SUPABASE_SERVICE_ROLE_KEY`, `supabaseAdmin`)로 분리해 API 라우트 및 서버 유틸 내부에서만 실행합니다.
-* **5. Cron 엔드포인트 인증 보호**
-  * `/api/cron/auto-close` 요청 시 `Authorization: Bearer {CRON_SECRET}` 헤더를 검증해 외부의 무단 호출을 차단합니다.
-* **6. 동적 토큰 RLS 잠금**
-  * `kakao_tokens` 테이블은 RLS(Row Level Security)를 활성화하고 별도 정책을 두지 않아 클라이언트(`anon`) 접근을 차단합니다.
-
-## 7. 환경 변수 설정 (`.env.local` 및 Vercel Production)
-
-고정 키 값은 저장소에 커밋하지 않고 `.env.local` 및 Vercel **Settings → Environment Variables → Production**에 보관합니다.
-
-```env
-# Supabase
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
-
-# Vercel Cron 인증
-CRON_SECRET=your_cron_secret
-
-# Kakao '나에게 보내기' 고정 키 (talk_message 권한 필요)
-KAKAO_REST_API_KEY=your_kakao_rest_api_key
-KAKAO_CLIENT_SECRET=your_kakao_client_secret
-
-# (선택) 초기 DB 시드 전 fallback용 동적 토큰
-# DB 전환 완료 후에는 kakao_tokens 테이블이 우선 사용됩니다.
-KAKAO_ACCESS_TOKEN=your_kakao_access_token
-KAKAO_REFRESH_TOKEN=your_kakao_refresh_token
-```
-
-## 8. 실행 방법
-
-```bash
-npm install
-npm run dev
-```
-
-브라우저에서 `http://localhost:3000`으로 접속합니다.
-</file>
-
-<file path="lib/gathering-close.ts">
-import { supabaseAdmin } from './supabaseAdmin';
-import { notifyCloseSafe, type CloseNotifyPayload } from './kakao-notify';
-
-export interface CloseGatheringOptions {
-  source: 'AUTO_CLOSE' | 'MANUAL_CLOSE';
-  actorId: string;
-  path: string;
-  ipAddress: string;
-  userAgent: string;
-  requireLobbyPlayers?: boolean;
-  location?: string;
-  startTime?: string;
-  memo?: string;
-}
-
-export interface CloseGatheringResult {
-  httpStatus: number;
-  success: boolean;
-  closed: boolean;
-  reason?: string;
-  dateStr: string;
-  gatheringId?: string;
-  finishedGamesCount?: number;
-  regularCount?: number;
-  guestCount?: number;
-  message?: string;
-}
-
-export function getKstDateString(date = new Date()): string {
-  const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
-  return kst.toISOString().slice(0, 10);
-}
-
-export function getClientIp(headersList: Headers): string {
-  const rawIp =
-    headersList.get('x-vercel-forwarded-for') ||
-    headersList.get('x-forwarded-for')?.split(',')[0].trim() ||
-    headersList.get('x-real-ip') ||
-    '127.0.0.1';
-  return rawIp === '::1' || rawIp === '::ffff:127.0.0.1' ? '127.0.0.1' : rawIp;
-}
-
-async function writeCloseLog(
-  options: CloseGatheringOptions,
-  status: 'SUCCESS' | 'FAILED',
-  reason: string | null = null
-) {
-  await supabaseAdmin.from('admin_access_logs').insert([
-    {
-      admin_id: options.actorId,
-      status,
-      action_type: options.source,
-      path: options.path,
-      ip_address: options.ipAddress,
-      user_agent: options.userAgent,
-      failure_reason: reason,
-    },
-  ]);
-}
-
-async function notifySafe(payload: CloseNotifyPayload) {
-  await notifyCloseSafe(payload);
-}
-
-export async function executeGatheringClose(
-  options: CloseGatheringOptions
-): Promise<CloseGatheringResult> {
-  const todayDate = getKstDateString();
-  const location = options.location?.trim() || '영등포다목적배드민턴체육관';
-  const startTime = options.startTime?.trim() || '18:20 - 21:30';
-  const memo = options.memo?.trim() || '정기 정모';
-
-  try {
-    if (options.requireLobbyPlayers) {
-      const { data: lobbyPlayers, error: lobbyError } = await supabaseAdmin
-        .from('players')
-        .select('id')
-        .eq('status', 'lobby')
-        .limit(1);
-
-      if (lobbyError) {
-        await writeCloseLog(options, 'FAILED', `대기 선수 조회 오류: ${lobbyError.message}`);
-        return {
-          httpStatus: 500,
-          success: false,
-          closed: false,
-          reason: 'lobby_query_failed',
-          dateStr: todayDate,
-          message: '대기 선수 조회 실패',
-        };
-      }
-
-      if (!lobbyPlayers || lobbyPlayers.length === 0) {
-        return {
-          httpStatus: 200,
-          success: true,
-          closed: false,
-          reason: 'no_lobby_players',
-          dateStr: todayDate,
-        };
-      }
-    }
-
-    const { data: existingGatherings, error: existingError } = await supabaseAdmin
-      .from('gatherings')
-      .select('id')
-      .eq('gathering_date', todayDate)
-      .limit(1);
-
-    if (existingError) {
-      await writeCloseLog(options, 'FAILED', `기존 정모 조회 오류: ${existingError.message}`);
-      return {
-        httpStatus: 500,
-        success: false,
-        closed: false,
-        reason: 'existing_gathering_query_failed',
-        dateStr: todayDate,
-        message: '기존 정모 조회 실패',
-      };
-    }
-
-    if (existingGatherings && existingGatherings.length > 0) {
-      const reason = `중복 정모 오류: ${todayDate} 일자에 이미 정모가 존재함`;
-      await writeCloseLog(options, 'FAILED', reason);
-      await notifySafe({
-        source: options.source,
-        trigger: options.source,
-        dateStr: todayDate,
-        status: 'DUPLICATE',
-        closed: false,
-        actor: options.actorId,
-        reason: 'duplicate_gathering_today',
-      });
-
-      return {
-        httpStatus: 409,
-        success: false,
-        closed: false,
-        reason: 'duplicate_gathering_today',
-        dateStr: todayDate,
-        message: '오늘 일자로 이미 등록된 정모 기록이 있습니다.',
-      };
-    }
-
-    const [{ data: allPlayers, error: playersError }, { data: allCourts, error: courtsError }] =
-      await Promise.all([
-        supabaseAdmin.from('players').select('*'),
-        supabaseAdmin.from('courts').select('*'),
-      ]);
-
-    if (playersError) throw new Error(`선수 목록 조회 실패: ${playersError.message}`);
-    if (courtsError) throw new Error(`코트 목록 조회 실패: ${courtsError.message}`);
-
-    if (!allPlayers || allPlayers.length === 0) {
-      return {
-        httpStatus: 200,
-        success: true,
-        closed: false,
-        reason: 'no_players',
-        dateStr: todayDate,
-      };
-    }
-
-    const activeCourts = (allCourts || []).filter(
-      (c) => c.start_time !== null && c.start_time !== undefined
-    );
-
-    if (options.source === 'MANUAL_CLOSE' && activeCourts.length > 0) {
-      return {
-        httpStatus: 409,
-        success: false,
-        closed: false,
-        reason: 'active_games_exist',
-        dateStr: todayDate,
-        message: '현재 진행 중인 경기가 있습니다.',
-      };
-    }
-
-    const finishedAt = Date.now();
-    let workingPlayers = [...allPlayers];
-
-    if (activeCourts.length > 0) {
-      const activeCourtIds = new Set(activeCourts.map((c) => c.id));
-
-      for (const court of activeCourts) {
-        const { error: resetCourtError } = await supabaseAdmin
-          .from('courts')
-          .update({ start_time: null })
-          .eq('id', court.id);
-        if (resetCourtError) {
-          throw new Error(`진행 중 코트(${court.title}) 초기화 실패: ${resetCourtError.message}`);
-        }
-      }
-
-      const playersToFinish = workingPlayers.filter((p) => activeCourtIds.has(p.status));
-      for (const p of playersToFinish) {
-        const nextCount = (Number(p.count) || 0) + 1;
-        const { error: updatePlayerError } = await supabaseAdmin
-          .from('players')
-          .update({
-            status: 'lobby',
-            count: nextCount,
-            last_game_end_time: finishedAt,
-          })
-          .eq('id', p.id);
-
-        if (updatePlayerError) {
-          throw new Error(`진행 중 경기 선수(${p.name}) 종료 처리 실패: ${updatePlayerError.message}`);
-        }
-      }
-
-      workingPlayers = workingPlayers.map((p) =>
-        activeCourtIds.has(p.status)
-          ? {
-              ...p,
-              status: 'lobby',
-              count: (Number(p.count) || 0) + 1,
-              last_game_end_time: finishedAt,
-            }
-          : p
-      );
-    }
-
-    const { data: newGathering, error: gatheringError } = await supabaseAdmin
-      .from('gatherings')
-      .insert([{ gathering_date: todayDate, location, start_time: startTime, memo }])
-      .select()
-      .single();
-
-    if (gatheringError || !newGathering) {
-      throw new Error(`정모 생성 실패: ${gatheringError?.message || '데이터 없음'}`);
-    }
-
-    const [{ data: allMembers, error: membersError }, { data: existingAttendances, error: attError }] =
-      await Promise.all([
-        supabaseAdmin.from('members').select('id, name, age, gender'),
-        supabaseAdmin.from('attendances').select('member_id').eq('attended_date', todayDate),
-      ]);
-
-    if (membersError) throw new Error(`회원 목록 조회 실패: ${membersError.message}`);
-    if (attError) throw new Error(`기존 출석 조회 실패: ${attError.message}`);
-
-    const alreadyCheckedMemberIds = new Set(existingAttendances?.map((a) => a.member_id) || []);
-    const attendanceInserts: { gathering_id: string; member_id: string; attended_date: string }[] = [];
-    const guestAttendanceInserts: {
-      name: string;
-      age: string;
-      gender: string;
-      grade: string;
-      gathering_id: string;
-      attended_date: string;
-    }[] = [];
-
-    for (const p of workingPlayers) {
-      const matchedMember = allMembers?.find(
-        (m) =>
-          m.name.trim() === String(p.name || '').trim() &&
-          String(m.age || '').replace(/[^0-9]/g, '') ===
-            String(p.age || '').replace(/[^0-9]/g, '') &&
-          m.gender === p.gender
-      );
-
-      if (matchedMember) {
-        if (!alreadyCheckedMemberIds.has(matchedMember.id)) {
-          attendanceInserts.push({
-            gathering_id: newGathering.id,
-            member_id: matchedMember.id,
-            attended_date: todayDate,
-          });
-          alreadyCheckedMemberIds.add(matchedMember.id);
-        }
-      } else {
-        guestAttendanceInserts.push({
-          name: p.name,
-          age: p.age,
-          gender: p.gender,
-          grade: p.grade,
-          gathering_id: newGathering.id,
-          attended_date: todayDate,
-        });
-      }
-    }
-
-    if (attendanceInserts.length > 0) {
-      const { error: attInsertErr } = await supabaseAdmin.from('attendances').insert(attendanceInserts);
-      if (attInsertErr) throw new Error(`정회원 출석 저장 실패: ${attInsertErr.message}`);
-    }
-
-    if (guestAttendanceInserts.length > 0) {
-      const { error: guestInsertErr } = await supabaseAdmin
-        .from('guest_attendances')
-        .insert(guestAttendanceInserts);
-      if (guestInsertErr) throw new Error(`게스트 출석 저장 실패: ${guestInsertErr.message}`);
-    }
-
-    const { error: deleteErr } = await supabaseAdmin.from('players').delete().neq('id', '0');
-    if (deleteErr) throw new Error(`당일 선수 데이터 초기화 실패: ${deleteErr.message}`);
-
-    const summary =
-      options.source === 'AUTO_CLOSE'
-        ? `자동 마감 완료 (정회원 ${attendanceInserts.length}명, 게스트 ${guestAttendanceInserts.length}명, 선종료 코트 ${activeCourts.length}개)`
-        : `수동 마감 완료 (정회원 ${attendanceInserts.length}명, 게스트 ${guestAttendanceInserts.length}명)`;
-
-    await writeCloseLog(options, 'SUCCESS', summary);
-
-    await notifySafe({
-      source: options.source,
-      trigger: options.source,
-      dateStr: todayDate,
-      status: 'SUCCESS',
-      closed: true,
-      gatheringId: newGathering.id,
-      location,
-      startTime,
-      memberCount: attendanceInserts.length,
-      guestCount: guestAttendanceInserts.length,
-      forcedEndedCourts: activeCourts.length,
-      actor: options.actorId,
-    });
-
-    return {
-      httpStatus: 200,
-      success: true,
-      closed: true,
-      dateStr: todayDate,
-      gatheringId: newGathering.id,
-      finishedGamesCount: activeCourts.length,
-      regularCount: attendanceInserts.length,
-      guestCount: guestAttendanceInserts.length,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : '알 수 없는 서버 오류';
-    console.error('정모 마감 오류:', error);
-    try {
-      await writeCloseLog(options, 'FAILED', message);
-    } catch (logErr) {
-      console.error('마감 오류 로그 기록 실패:', logErr);
-    }
-
-    await notifySafe({
-      source: options.source,
-      trigger: options.source,
-      dateStr: todayDate,
-      status: 'ERROR',
-      closed: false,
-      actor: options.actorId,
-      reason: message,
-    });
-
-    return {
-      httpStatus: 500,
-      success: false,
-      closed: false,
-      dateStr: todayDate,
-      message: '정모 종료 처리 중 오류가 발생했습니다.',
-    };
-  }
-}
-</file>
-
-<file path="lib/kakao-notify.ts">
-// 카카오톡 '나에게 보내기' 알림 발송 및 401 만료 시 DB 기반 토큰 자동 갱신
-
-import { loadKakaoTokens, saveKakaoTokens } from './kakao-token-store';
-
-export type CloseNotifyTrigger = 'MANUAL_CLOSE' | 'AUTO_CLOSE';
-export type CloseNotifyStatus = 'SUCCESS' | 'DUPLICATE' | 'ERROR';
-
-export interface CloseNotifyPayload {
-  source?: CloseNotifyTrigger;
-  trigger?: CloseNotifyTrigger;
-  dateStr: string;
-  status?: CloseNotifyStatus;
-  closed?: boolean;
-  gatheringId?: string | number | null;
-  memberCount?: number;
-  regularCount?: number;
-  guestCount?: number;
-  forcedEndedCourts?: number;
-  finishedGamesCount?: number;
-  location?: string;
-  startTime?: string;
-  actor?: string;
-  reason?: string;
-  errorMessage?: string;
-}
-
-interface RefreshedTokens {
-  accessToken: string;
-  refreshToken: string;
-}
-
-/**
- * refresh_token으로 새 access_token(및 회전 시 새 refresh_token)을 발급받고
- * 결과를 즉시 Supabase DB에 저장합니다.
- */
-async function refreshKakaoToken(refreshToken: string): Promise<RefreshedTokens | null> {
-  const restApiKey = process.env.KAKAO_REST_API_KEY;
-  const clientSecret = process.env.KAKAO_CLIENT_SECRET;
-  if (!restApiKey || !refreshToken) return null;
-
-  const params = new URLSearchParams({
-    grant_type: 'refresh_token',
-    client_id: restApiKey,
-    refresh_token: refreshToken,
-  });
-  if (clientSecret) {
-    params.set('client_secret', clientSecret);
-  }
-
-  const res = await fetch('https://kauth.kakao.com/oauth/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
-    body: params,
-  });
-
-  if (!res.ok) {
-    const errorBody = await res.text().catch(() => '');
-    console.error('[kakao-notify] token refresh failed:', res.status, errorBody);
-    return null;
-  }
-
-  const data = (await res.json()) as {
-    access_token?: string;
-    refresh_token?: string;
-  };
-
-  if (!data.access_token) {
-    console.error('[kakao-notify] token refresh response missing access_token');
-    return null;
-  }
-
-  const nextTokens: RefreshedTokens = {
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token ?? refreshToken,
-  };
-
-  await saveKakaoTokens(nextTokens);
-  return nextTokens;
-}
-
-function resolveStatus(payload: CloseNotifyPayload): CloseNotifyStatus {
-  if (payload.status) return payload.status;
-  if (payload.closed) return 'SUCCESS';
-  if (payload.reason === 'duplicate_gathering_today') return 'DUPLICATE';
-  return 'ERROR';
-}
-
-/**
- * 마감 결과를 '나에게 보내기' 텍스트 메시지로 포맷팅합니다.
- */
-function formatCloseMessage(payload: CloseNotifyPayload): string {
-  const effectiveSource = payload.source ?? payload.trigger ?? 'MANUAL_CLOSE';
-  const modeLabel =
-    effectiveSource === 'AUTO_CLOSE' ? '자동 마감(23:00)' : '수동 마감(버튼)';
-  const status = resolveStatus(payload);
-  const memberCount = payload.memberCount ?? payload.regularCount;
-  const guestCount = payload.guestCount;
-  const forcedEndedCourts = payload.forcedEndedCourts ?? payload.finishedGamesCount;
-  const reason = payload.reason ?? payload.errorMessage;
-
-  const lines = [
-    `[정모 마감 알림] ${modeLabel}`,
-    `일자: ${payload.dateStr}`,
-    `상태: ${status}`,
-  ];
-
-  if (payload.location) {
-    lines.push(`장소: ${payload.location}`);
-  }
-  if (payload.startTime) {
-    lines.push(`시간: ${payload.startTime}`);
-  }
-  if (payload.gatheringId != null) {
-    lines.push(`정모 ID: ${payload.gatheringId}`);
-  }
-  if (memberCount != null || guestCount != null) {
-    lines.push(`출석: 정회원 ${memberCount ?? 0}명 / 게스트 ${guestCount ?? 0}명`);
-  }
-  if (forcedEndedCourts && forcedEndedCourts > 0) {
-    lines.push(`강제 종료 코트: ${forcedEndedCourts}개`);
-  }
-  if (payload.actor) {
-    lines.push(`처리 주체: ${payload.actor}`);
-  }
-  if (reason) {
-    lines.push(`사유: ${reason}`);
-  }
-
-  return lines.join('\n');
-}
-
-/**
- * 카카오 '나에게 보내기' 기본 텍스트 템플릿 API 호출
- */
-async function postMemo(
-  accessToken: string,
-  text: string,
-  linkUrl: string
-): Promise<Response> {
-  const templateObject = JSON.stringify({
-    object_type: 'text',
-    text,
-    link: {
-      web_url: linkUrl,
-      mobile_web_url: linkUrl,
-    },
-  });
-
-  return fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
-    },
-    body: new URLSearchParams({ template_object: templateObject }),
-  });
-}
-
-/**
- * DB 토큰으로 알림을 발송하고, access_token 만료(401) 시 1회 갱신 후 재시도합니다.
- */
-export async function sendKakaoCloseNotification(
-  payload: CloseNotifyPayload
-): Promise<boolean> {
-  const tokens = await loadKakaoTokens();
-  if (!tokens) {
-    console.error('[kakao-notify] no tokens available in DB or env');
-    return false;
-  }
-
-  const baseUrl =
-    process.env.NEXT_PUBLIC_APP_URL || 'https://nwmns-app.vercel.app';
-  const linkUrl = `${baseUrl}/admin/access-logs`;
-  const text = formatCloseMessage(payload);
-
-  let res = await postMemo(tokens.accessToken, text, linkUrl);
-
-  if (res.status === 401) {
-    const refreshed = await refreshKakaoToken(tokens.refreshToken);
-    if (!refreshed) {
-      return false;
-    }
-    res = await postMemo(refreshed.accessToken, text, linkUrl);
-  }
-
-  if (!res.ok) {
-    const errorBody = await res.text().catch(() => '');
-    console.error('[kakao-notify] send failed:', res.status, errorBody);
-    return false;
-  }
-
-  return true;
-}
-
-/**
- * 마감 본문 로직을 깨뜨리지 않도록 예외를 흡수하는 안전 발송 래퍼
- */
-export async function notifyCloseSafe(
-  payload: CloseNotifyPayload
-): Promise<boolean> {
-  try {
-    return await sendKakaoCloseNotification(payload);
-  } catch (err) {
-    console.error('[kakao-notify] unexpected error:', err);
-    return false;
-  }
 }
 </file>
 
@@ -1804,6 +1700,72 @@ export async function POST(request: Request) {
 */
 </file>
 
+<file path="app/api/cron/auto-close/route.ts">
+import { NextResponse } from 'next/server';
+import { headers } from 'next/headers';
+import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
+import { executeGatheringClose, getClientIp, getKstDateString } from '../../../../lib/gathering-close';
+import { formatKstTimestamp, insertCronRunLog } from '../../../../lib/cron-run-log';
+
+export async function GET(request: Request) {
+  const headersList = await headers();
+  const ip = getClientIp(headersList);
+  const userAgent = headersList.get('user-agent') || 'vercel-cron';
+
+  // Cron 진입 시점(KST)을 고정해 스킵/성공/실패/인증오류 로그에 동일하게 남김
+  const startedAtKst = formatKstTimestamp();
+  const dateKst = getKstDateString();
+
+  const authHeader = request.headers.get('authorization');
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+    // 기존 감사 로그와 별도로 cron_run_logs에도 무단/불일치 호출을 기록
+    await Promise.all([
+      supabaseAdmin.from('admin_access_logs').insert([
+        {
+          admin_id: 'SYSTEM_CRON',
+          status: 'FAILED',
+          action_type: 'AUTO_CLOSE',
+          path: '/api/cron/auto-close',
+          ip_address: ip,
+          user_agent: userAgent,
+          failure_reason: 'Cron 인증 토큰 불일치',
+        },
+      ]),
+      insertCronRunLog({
+        dateKst,
+        startedAtKst,
+        status: 'UNAUTHORIZED',
+        errorMessage: 'Cron 인증 토큰 불일치',
+        ipAddress: ip,
+        userAgent,
+      }),
+    ]);
+    return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
+  }
+
+  // requireLobbyPlayers: false -> lobby 대기 인원 여부와 무관하게 players 존재 시 마감 진행
+  const result = await executeGatheringClose({
+    source: 'AUTO_CLOSE',
+    actorId: 'SYSTEM_CRON',
+    path: '/api/cron/auto-close',
+    ipAddress: ip,
+    userAgent,
+    requireLobbyPlayers: false,
+    startedAtKst,
+  });
+
+  const { httpStatus, ...body } = result;
+  return NextResponse.json(
+    {
+      ...body,
+      dateStr: body.dateStr ?? getKstDateString(),
+    },
+    { status: httpStatus }
+  );
+}
+</file>
+
 <file path="app/types/index.ts">
 export interface Player {
   id: string;
@@ -1826,60 +1788,995 @@ export interface Court {
 }
 </file>
 
+<file path="docs/HELP.md">
+# 정모 마감 구조 및 운영 가이드 (HELP)
+
+이 문서는 **badminton-app**의 수동 마감(`MANUAL_CLOSE`)과 자동 마감(`AUTO_CLOSE`)을 별도 진입점(API 라우트)으로 분리해 설계한 이유와, 카카오 토큰 DB 저장 구조, `cron_run_logs` 진단 로깅 및 운영 시 확인 사항을 정리한 가이드입니다.
+
+## 1. 핵심 구조 요약
+
+실제 마감 데이터 처리 로직(중복 정모 확인, 출석 집계, 당일 선수 초기화, 감사/진단 로그 기록, 카카오 알림)은 공통 코어 함수에 하나로 모아 두고, 외부 진입점(API 라우트)만 분리한 구조입니다.
+
+- **공통 코어 로직**: `lib/gathering-close.ts` (`executeGatheringClose`)
+- **알림 발송 및 갱신**: `lib/kakao-notify.ts` (`sendKakaoCloseNotificationWithMeta`, `notifyCloseWithMeta`, `sendKakaoCloseNotification`, `notifyCloseSafe`)
+- **동적 토큰 저장소**: `lib/kakao-token-store.ts` (`loadKakaoTokens`, `saveKakaoTokens`)
+- **자동 마감 진단 로그**: `lib/cron-run-log.ts` (`insertCronRunLog`, `formatKstTimestamp`)
+- **수동 마감 진입점**: `app/api/admin/close-gathering/route.ts` (`/admin/courts` 화면의 **오늘의 정모 종료** 버튼)
+- **자동 마감 진입점**: `app/api/cron/auto-close/route.ts` (`vercel.json`의 23:00 KST Cron 스케줄)
+
+## 2. 수동 마감과 자동 마감을 분리한 이유
+
+### ① 인증 및 보안 경계 분리
+
+- **수동 마감 (`MANUAL_CLOSE`)**: 브라우저에서 요청하므로 `admin_session` 쿠키와 DB 세션 만료 여부를 검증합니다.
+- **자동 마감 (`AUTO_CLOSE`)**: 브라우저 세션이 없는 서버 스케줄러(Vercel Cron)가 호출하므로 `Authorization: Bearer ${CRON_SECRET}` 토큰으로 인증합니다.
+
+### ② 마감 정책과 예외 처리 차이
+
+- **수동 마감**: 진행 중인 코트(`activeCourts.length > 0`)가 있으면 `409 active_games_exist`를 반환해 운영자가 경기 종료 여부를 직접 확인하도록 막습니다.
+- **자동 마감**: `lobby` 대기 상태 필터를 쓰지 않고(`requireLobbyPlayers: false`), `players` 테이블에 선수가 1명 이상 존재하면 남아 있는 진행 중 코트와 선수를 선종료 처리하고 당일 정모를 마감합니다.
+
+### ③ 감사 로그 및 진단 로그 분리
+
+- **`admin_access_logs` (감사 로그)**: 기존과 동일하게 마감 성공/중복/실패의 행위자(`admin_id` vs `SYSTEM_CRON`)와 액션 타입(`MANUAL_CLOSE` vs `AUTO_CLOSE`)을 기록합니다.
+- **`cron_run_logs` (운영 진단 로그)**: 자동 마감(`AUTO_CLOSE`)의 진입 시각(KST), `UNAUTHORIZED` / `SKIPPED_NO_PLAYERS` / `CLOSED` / `DUPLICATE` / `ERROR` 상태, 선수·코트 수, 카카오 `401` 토큰 갱신/재시도 플래그, 워커 IP/User-Agent를 보관해 Vercel Runtime Logs 보존 한계를 보완합니다.
+- 카카오톡 **'나에게 보내기'** 알림 문구도 `[수동 마감(버튼)]`과 `[자동 마감(23:00)]`으로 나뉘어 어떤 경로로 실행되었는지 즉시 파악할 수 있습니다.
+
+### ④ 장애 격리와 응답 성격 분리
+
+- **수동 마감**: 관리자 UI에서 즉시 HTTP 상태 코드(`httpStatus`)와 팝업 피드백을 받아야 합니다.
+- **자동 마감**: 무인증 호출 차단 및 중복 실행 방지가 최우선이며, 실행 결과는 `/admin/access-logs`, Supabase `cron_run_logs`, 카카오톡 알림으로 사후 확인합니다.
+
+## 3. 한눈에 비교하기
+
+| 구분 | 수동 마감 (`MANUAL_CLOSE`) | 자동 마감 (`AUTO_CLOSE`) |
+| :--- | :--- | :--- |
+| **API 경로** | `/api/admin/close-gathering` (`POST`) | `/api/cron/auto-close` (`GET`) |
+| **호출 주체** | 관리자 화면 (`/admin/courts`) | Vercel Cron (`0 14 * * *` UTC = 23:00 KST) |
+| **인증 방식** | `admin_session` httpOnly 쿠키 + DB 세션 검증 | `CRON_SECRET` Bearer 토큰 |
+| **진행 중 경기 처리** | 마감 불가 (`409 active_games_exist`) | 강제 선종료 후 마감 진행 |
+| **대기 선수 확인** | 전체 참여 선수 0명 여부만 확인 | `lobby` 조건 없이 `players` 테이블에 1명 이상 존재 시 실행 |
+| **로그 행위자** | 로그인한 관리자 ID | `SYSTEM_CRON` |
+| **로그 저장 위치** | `admin_access_logs` | `admin_access_logs` + `cron_run_logs` (스킵/인증 실패/토큰 플래그 포함) |
+| **결과 확인 위치** | 화면 팝업, `/admin/access-logs`, 카카오톡 | `/admin/access-logs`, Supabase `cron_run_logs`, 카카오톡 |
+
+## 4. 카카오 토큰 DB 저장 및 자동 갱신 구조
+
+Vercel 환경 변수는 런타임에 코드로 덮어쓸 수 없기 때문에, **고정 키**와 **동적 토큰**의 저장 위치를 분리했습니다.
+
+- **Vercel 환경 변수(고정값)**: `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`
+- **Supabase DB `kakao_tokens` 테이블(동적 값)**: `access_token`(6시간), `refresh_token`(약 60일)
+  - RLS를 활성화하고 별도 정책을 두지 않아 서버(`supabaseAdmin`)만 접근합니다.
+  - 알림 발송 시 `loadKakaoTokens()`로 DB에서 토큰을 읽으며, DB가 비어 있을 때만 `process.env`를 초기 fallback으로 사용합니다.
+  - `401` 만료 응답 시 `refresh_token`과 `KAKAO_CLIENT_SECRET`으로 재발급하고 `saveKakaoTokens()`로 DB를 즉시 갱신합니다.
+  - `refresh_token` 자체 만료(약 60일)나 계정 연결 해제 시에만 최초 1회 재발급해 DB에 다시 넣어 주면 됩니다.
+
+## 5. 운영 체크리스트
+
+1. **수동 마감 테스트**: 진행 중인 코트가 없는 상태에서 `/admin/courts` → **오늘의 정모 종료** 클릭 → 카카오톡 수신 및 `/admin/access-logs`의 `MANUAL_CLOSE` 로그 확인.
+2. **자동 마감 테스트**: 당일 중복 정모가 없는 상태에서 23:00 KST 자동 실행 결과 확인(또는 `/api/cron/auto-close` 수동 호출) → `AUTO_CLOSE` 로그, `cron_run_logs` 상태 및 카카오톡 수신 확인.
+3. **카카오 토큰 갱신 확인**: Supabase `kakao_tokens` 테이블(`id = 'default'`)에 초기 토큰이 저장되어 있고 RLS가 활성화되어 있는지 확인하며, 만료 갱신 후 `updated_at` 및 `cron_run_logs`의 `token_refreshed` / `retry_ok` 값을 점검합니다.
+
+## 6. 실제 동작 순서
+
+1. **스케줄러 → `gathering-close.ts`**: Vercel Cron이 `/api/cron/auto-close`를 호출해 진입 시각(`startedAtKst`)을 고정하고 `executeGatheringClose()`를 실행합니다. (`CRON_SECRET` 불일치 시 `admin_access_logs` 및 `cron_run_logs`에 `UNAUTHORIZED` 기록)
+2. **선수 확인 및 마감 처리**: `players`가 0건이면 `cron_run_logs`에 `SKIPPED_NO_PLAYERS`를 기록하고 종료하며, 1명 이상이면 진행 중 코트 선종료, 정모·출석 저장, `players` 초기화를 수행합니다.
+3. **DB 토큰 조회 및 1차 발송**: `notifyCloseWithMeta()` 내부에서 `loadKakaoTokens()`로 최신 토큰을 읽고 `postMemo()`로 나에게 보내기를 시도합니다.
+   - `200 OK`면 즉시 `sent: true` 반환
+   - `401`이 아니면 재시도 없이 에러 메시지와 함께 `sent: false` 반환
+4. **401일 때만 토큰 갱신·저장**: `refreshKakaoToken()`으로 새 토큰을 요청하고, 성공하면 `saveKakaoTokens()`로 DB를 덮어쓴 뒤 `tokenRefreshed: true`를 기록합니다.
+5. **2차 발송 및 진단 기록**: 새 `access_token`으로 `postMemo()`를 딱 1번 더 호출하고, `retryAttempted`, `retryOk`, `notifyOk`, `errorMessage` 메타데이터를 `cron_run_logs`에 함께 저장합니다.
+</file>
+
+<file path="docs/README.md">
+# 🏸 배드민턴 클럽 관리 시스템 (badminton-app)
+
+배드민턴 소모임의 **실시간 코트/대기 배정**, **정모 일정 및 출석 기록 관리**, **게스트 방문 이력 조회**, **회원/탈퇴자 명단 관리**, **자동/수동 정모 마감 및 카카오톡 알림**, **관리자 보안·활동·진단 로그 추적**을 한 곳에서 운영하는 웹 애플리케이션입니다.
+
+## 1. 프로젝트 목적
+
+- **현장 운영 자동화**: 정모 현장에서 수기·엑셀로 하던 코트 배정, 대기 순번 관리, 경기 시간 타이머, 게스트 현장 등록을 실시간 웹 화면으로 전환합니다.
+- **공정한 게임 배분**: 누적 게임 수, 마지막 경기 종료 시각(휴식 시간), 급수·성별 밸런스, 중복 파트너 횟수를 고려한 **4인 추천 매칭**으로 편중 없는 게임 운영을 돕습니다.
+- **회원·게스트 및 출석 데이터 통합**: 수동 마감 버튼 또는 매일 23:00(KST) Vercel Cron 자동 마감을 통해 현장 참여 데이터를 기반으로 정회원·게스트 출석을 집계하고, 카카오톡 **'나에게 보내기'** 알림과 `cron_run_logs` 진단 이력으로 결과를 즉시 공유·검증합니다.
+- **안전한 관리자 운영**: `httpOnly` 쿠키 기반 세션 인증, 미들웨어 접근 차단, 브루트포스 방어, 모든 주요 CRUD 및 마감 활동 로그 기록을 통해 운영 보안을 강화합니다.
+
+## 2. 기술 스택 (Tech Stack)
+
+| 구분 | 사용 기술 / 버전 | 용도 |
+| :--- | :--- | :--- |
+| **Framework** | Next.js `16.2.12` (App Router) | 풀스택 웹 프레임워크 및 API Route Handlers |
+| **Language** | TypeScript `5` | 정적 타입 정의 (`Player`, `Court` 등) |
+| **UI / Styling** | React `19.2.4`, Tailwind CSS `4` | 반응형 UI 및 컴포넌트 기반 화면 구성 |
+| **Hosting / Server** | Vercel (Serverless Functions) | 프로덕션 배포, 서버리스 API 실행, 환경 변수 관리 |
+| **Database / Realtime** | Supabase (`@supabase/supabase-js ^2.110.9`) | PostgreSQL 데이터 저장, 동적 토큰·진단 로그 보관 및 `postgres_changes` 실시간 구독 |
+| **Auth / Security** | `bcryptjs ^3.0.3`, `httpOnly` Cookie, Next.js Middleware | 비밀번호 해시 검증, 세션 토큰 관리, 관리자 경로 보호 |
+| **Automation / Notify** | Vercel Cron (`vercel.json`), Kakao REST API (`talk_message`) | 23:00 KST 자동 마감 스케줄링 및 카카오 '나에게 보내기' 알림 |
+
+## 3. 프로젝트 디렉토리 구조
+
+```text
+badminton-app/
+├── app/
+│   ├── page.tsx                       # 사용자용 실시간 코트 현황판 & 관리자 로그인 모달
+│   ├── layout.tsx                     # 루트 레이아웃 (Geist 폰트, 글로벌 CSS)
+│   ├── globals.css                    # Tailwind CSS 설정
+│   ├── types/
+│   │   └── index.ts                   # 공통 타입 (Player, Court)
+│   ├── components/
+│   │   ├── CourtSection.tsx           # 코트/대기/레슨/종료 슬롯 보드 (관리자/사용자 공용)
+│   │   ├── LobbyPanel.tsx             # 게스트 현장 등록 폼 & 로비 대기 선수 패널
+│   │   ├── CustomPopup.tsx            # 공통 알림/확인 팝업 모달
+│   │   └── AdminActivityTracker.tsx   # 브라우저 창 닫기(WINDOW_CLOSE) 감지 컴포넌트
+│   ├── admin/
+│   │   ├── layout.tsx                 # 관리자 공통 레이아웃 (세션 검증, 사이드바, 로그아웃)
+│   │   ├── courts/page.tsx            # 코트 및 대기 배정 (드래그&드롭, 실행 취소, 추천 매칭, 정모 마감)
+│   │   ├── members/page.tsx           # 회원 명단 관리 (다중 검색, 즐겨찾기, 등록/수정/삭제)
+│   │   ├── attendance/page.tsx        # 정모 일정 관리 (일정 CRUD, 참석 명단 조회/수정)
+│   │   ├── member-attendance/page.tsx # 회원별 월간 출석 현황 (달력 팝업, CSV 엑셀 다운로드)
+│   │   ├── guests/page.tsx            # 게스트 관리 (방문 횟수 집계, 상세 이력 팝업)
+│   │   ├── member-delete/page.tsx     # 탈퇴 회원 관리 (단일/일괄 복구, 영구 삭제)
+│   │   └── access-logs/page.tsx       # 관리자 접속 및 활동 로그 통합 조회
+│   └── api/
+│       ├── admin/
+│       │   ├── login/route.ts         # 관리자 로그인 (bcrypt 검증, 5회 실패 잠금, 쿠키 발급)
+│       │   ├── auth/route.ts          # 세션 유효성 검증(GET) 및 로그아웃(POST)
+│       │   ├── log/route.ts           # 관리자 활동 로그 기록
+│       │   └── close-gathering/
+│       │       └── route.ts           # 수동 정모 마감 API (MANUAL_CLOSE)
+│       └── cron/
+│           └── auto-close/
+│               └── route.ts           # 23:00 KST 자동 정모 마감 Cron API (AUTO_CLOSE)
+├── lib/
+│   ├── supabase.ts                    # 클라이언트용 Supabase (Anon Key)
+│   ├── supabaseAdmin.ts               # 서버 API 전용 Supabase (Service Role Key)
+│   ├── gathering-close.ts             # 자동/수동 마감 공통 코어 로직 (출석 집계, 초기화, 로그, 알림)
+│   ├── cron-run-log.ts                # 자동 마감 진단 로그(cron_run_logs) 저장 헬퍼
+│   ├── kakao-notify.ts                # 카카오 '나에게 보내기' 발송 및 401 만료 시 DB 토큰 갱신·메타 반환
+│   └── kakao-token-store.ts           # Supabase kakao_tokens 테이블 토큰 조회/저장 헬퍼
+├── middleware.ts                      # /admin/:path* 경로 미들웨어 보호
+└── vercel.json                        # Vercel Cron 스케줄 설정 (0 14 * * * UTC = 23:00 KST)
+```
+
+## 4. 주요 기능 상세
+
+### ① 사용자 화면 (`/`)
+
+- **실시간 코트 현황**: Supabase Realtime 구독을 통해 게임 코트와 대기 코트 배정 현황을 실시간으로 표시합니다.
+- **경과 시간 알림**: 진행 중인 게임의 타이머를 표시하며, 15분 경과(`15분+`) 및 20분 경과(`교대`) 상태를 색상 배지로 안내합니다.
+- **내 이름 검색**: 검색어 입력 시 코트 내부의 해당 선수 박스만 강조 표시되어 본인 차례를 빠르게 찾을 수 있습니다.
+- **관리자 로그인 진입**: 우측 하단 `⚙️` 버튼을 통해 관리자 로그인 모달을 호출합니다.
+
+### ② 코트 및 대기 배정 (`/admin/courts`)
+
+- **코트/대기 관리**: 게임 코트·대기 코트 추가 및 삭제(최소 2개 유지, 최대 8개), 코트 이름 실시간 수정.
+- **게스트 현장 등록 & 회원 불러오기**: 게스트는 이름/성별/급수만으로 간편 등록하며, 기존 정회원은 검색 및 즐겨찾기 드로어에서 즉시 로비로 추가합니다.
+- **대기 선수 정렬 및 배정**: 경기 수 오름차순 / 대기 시간 내림차순 / 이름순 정렬, 드래그 앤 드롭 및 클릭 기반 배정.
+- **추천 4인 매칭(`⭐`)**: 대기 상위 풀(최대 10명)에서 성별 균형(남2/여2 우선), 2:2 팀 평균 급수 차이, 중복 파트너 횟수, 누적 경기 수를 계산해 최적 4인 조합을 추천하고 빈 대기 코트에 자동 배정합니다.
+- **대기 코트 단체 이동**: 대기 코트 인원을 게임 코트로 일괄 이동하며, 앞 대기 코트가 비어 있을 때만 뒷 대기 코트 인원을 순차적으로 당깁니다.
+- **실행 취소(Undo)**: 최대 15단계까지 상태 스냅샷을 저장해 코트 추가/삭제, 선수 이동, 추천 배정, 경기 종료 등을 되돌립니다.
+- **경기 타이머 및 수동 정모 마감**: 경기 시작/종료 시 누적 게임 수와 마지막 종료 시각, 중복 파트너 카운트를 갱신합니다. **오늘의 정모 종료** 버튼 클릭 시 `/api/admin/close-gathering`을 호출하여 서버에서 마감 처리 및 카카오 알림을 발송합니다.
+
+### ③ 자동/수동 마감, 진단 로그 및 카카오톡 알림 (`lib/gathering-close.ts`, `lib/cron-run-log.ts`, `lib/kakao-notify.ts`, `lib/kakao-token-store.ts`)
+
+- **공통 마감 로직 (`executeGatheringClose`)**: 수동 마감(`/api/admin/close-gathering`)과 자동 마감(`/api/cron/auto-close`)이 동일한 서버 코어 함수를 공유합니다.
+- **Vercel Cron 자동 마감**: `vercel.json`에 `"0 14 * * *"`(UTC, 한국 시간 23:00) 스케줄로 등록되어 있으며, `lobby` 대기 조건 없이 `players` 테이블에 선수가 1명 이상 존재하면 실행됩니다. 진행 중인 경기가 있으면 선종료 후 정모·출석을 저장합니다.
+- **전용 진단 로그 (`cron_run_logs`)**: Vercel Runtime Logs 보존 한계를 보완하기 위해 자동 마감 실행 시 진입 시각(KST), 상태(`UNAUTHORIZED`, `SKIPPED_NO_PLAYERS`, `CLOSED`, `DUPLICATE`, `ERROR`), 선수·코트 수, 카카오 토큰 갱신/재시도 플래그(`token_refreshed`, `retry_attempted`, `retry_ok`, `notify_ok`), 에러 메시지, 워커 IP/User-Agent를 DB에 영구 보관합니다.
+- **카카오톡 '나에게 보내기' 알림**: 마감 완료 / 중복 정모 / 실패 시 카카오 메시지 API(`/v2/api/talk/memo/default/send`)로 결과를 전송하며, `notifyCloseWithMeta()`로 갱신·재시도 메타데이터를 진단 로그에 함께 남깁니다.
+- **DB 기반 토큰 자동 갱신**: 동적 토큰(`access_token`, `refresh_token`)을 Supabase `kakao_tokens` 테이블에 보관합니다. `401` 만료 시 `KAKAO_REST_API_KEY` 및 `KAKAO_CLIENT_SECRET`으로 재발급한 뒤 새 토큰을 즉시 DB에 `upsert`하여 Vercel 환경 변수 불일치 문제를 방지합니다.
+
+### ④ 회원·정모·출석·게스트·탈퇴·로그 관리 (`/admin/*`)
+
+- **회원 명단 관리 (`/admin/members`)**: 이름/생일(월)/성별/급수/가입월/비고/즐겨찾기 다중 검색, 컬럼 정렬, 페이지네이션, 회원 등록·수정·권한(운영진/일반) 변경·즐겨찾기 토글, 삭제(출석 이력이 있으면 `del_type='Y'` 비활성화 처리).
+- **정모 일정 관리 (`/admin/attendance`)**: 정모 일정 등록·수정·삭제, 정모별 참석 정회원/게스트 명단 확인 및 2단 분할 명단 수정 모드.
+- **회원별 출석 관리 (`/admin/member-attendance`)**: 월별 참석 횟수 조회, 지정 횟수 이하 저참석자 필터, 회원별 참석 달력 팝업, 한글 깨짐 방지 BOM 포함 **CSV(엑셀) 다운로드**.
+- **게스트 관리 (`/admin/guests`)**: `guest_attendances` 기록을 이름+성별 기준으로 집계해 다중 검색(이름/방문 월/성별/급수), 컬럼 정렬, 10단위 블록 페이지네이션으로 조회합니다. `gatherings` 테이블은 FK 없이 별도 조회 후 `Map`으로 장소명을 매핑하며, **방문 횟수** 배지를 클릭하면 요약 카드와 일자별 방문 이력(요일·장소·급수)이 담긴 상세 팝업이 열립니다. (정회원 등록 시 과거 게스트 출석은 자동 이관되지 않습니다.)
+- **탈퇴 회원 관리 (`/admin/member-delete`)**: 탈퇴자 조회, 단일/체크박스 일괄 복구(재등록 가입일자 지정), 출석 기록 포함 영구 삭제.
+- **로그 관리 (`/admin/access-logs`)**: 로그인/로그아웃/창 닫기/회원·정모 변경 및 **자동 종료(`AUTO_CLOSE`) / 수동 종료(`MANUAL_CLOSE`)** 이력 다중 검색, 접속 IP 및 기기 환경, 상세 사유 조회.
+
+## 5. 데이터베이스(Supabase) 테이블 구성
+
+| 테이블명 | 주요 역할 및 컬럼 |
+| :--- | :--- |
+| **`players`** | 당일 현장 참여 선수 (`id`, `name`, `age`, `gender`, `grade`, `count`, `status`, `role`, `last_game_end_time`) |
+| **`courts`** | 코트 및 슬롯 정보 (`id`, `title`, `type`[`game`/`wait`/`lesson`/`end`], `order_idx`, `start_time`) |
+| **`members`** | 정회원 마스터 (`id`, `name`, `age`, `gender`, `grade`, `role`, `created_at`, `del_type`, `del_reason`, `att_reason`, `is_favorite`) |
+| **`gatherings`** | 정모 일정 (`id`, `gathering_date`, `location`, `start_time`, `memo`) |
+| **`attendances`** | 정회원 출석 기록 (`id`, `gathering_id`, `member_id`, `attended_date`) |
+| **`guest_attendances`** | 게스트 출석 기록 (`id`, `name`, `age`, `gender`, `grade`, `gathering_id`[text], `attended_date`, `created_at`) |
+| **`admin`** | 관리자 계정 및 세션 (`admin_id`, `admin_pw`[bcrypt], `session_token`, `token_expires_at`) |
+| **`admin_access_logs`** | 접속·활동·마감 감사 로그 (`id`, `admin_id`, `status`, `action_type`, `path`, `ip_address`, `user_agent`, `failure_reason`, `created_at`) |
+| **`cron_run_logs`** | 자동 마감 운영 진단 로그 (`id`, `job_name`, `date_kst`, `started_at_kst`, `status`, `players_count`, `courts_count`, `forced_ended_courts`, `token_refreshed`, `retry_attempted`, `retry_ok`, `notify_ok`, `error_message`, `ip_address`, `user_agent`, `created_at`) — RLS 활성화, 서버 전용 |
+| **`kakao_tokens`** | 카카오 OAuth 동적 토큰 보관 (`id`, `access_token`, `refresh_token`, `updated_at`) — RLS 활성화, 서버 전용 |
+
+## 6. 보안 아키텍처
+
+- **1. 미들웨어 1차 접근 차단 (`middleware.ts`)**
+  - 정상 로그인 시 발급되는 `admin_session` 쿠키가 없으면 관리자 페이지(`/admin/:path*`)로 진입할 수 없도록 서버 단계에서 리다이렉트 처리합니다.
+- **2. `httpOnly` 쿠키 기반 세션 관리**
+  - 자바스크립트에서 직접 접근할 수 없는 `httpOnly` 쿠키에 세션 토큰을 저장하고, 서버에서 DB 토큰 일치 및 만료 시간(12시간)을 검증합니다.
+- **3. 무차별 대입(브루트포스) 및 계정 유추 방어**
+  - 5분 내 5회 연속 로그인 실패 시 요청을 차단(`429`)하며, 존재하지 않는 아이디에도 더미 해시(`DUMMY_HASH`) 비교를 수행합니다.
+- **4. 클라이언트 / 서버 Supabase 키 분리**
+  - 관리자 인증·세션 검증·활동 로그 기록·마감 처리·진단 로그 저장·카카오 토큰 저장소는 서버 전용 키(`SUPABASE_SERVICE_ROLE_KEY`, `supabaseAdmin`)로 분리해 API 라우트 및 서버 유틸 내부에서만 실행합니다.
+- **5. Cron 엔드포인트 인증 보호**
+  - `/api/cron/auto-close` 요청 시 `Authorization: Bearer {CRON_SECRET}` 헤더를 검증해 외부의 무단 호출을 차단하고, 불일치 시도도 감사/진단 로그에 기록합니다.
+- **6. 동적 토큰 및 진단 로그 RLS 잠금**
+  - `kakao_tokens` 및 `cron_run_logs` 테이블은 RLS(Row Level Security)를 활성화하고 별도 정책을 두지 않아 클라이언트(`anon`) 접근을 차단합니다.
+
+## 7. 환경 변수 설정 (`.env.local` 및 Vercel Production)
+
+고정 키 값은 저장소에 커밋하지 않고 `.env.local` 및 Vercel **Settings → Environment Variables → Production**에 보관합니다.
+
+```env
+# Supabase
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+
+# Vercel Cron 인증
+CRON_SECRET=your_cron_secret
+
+# Kakao '나에게 보내기' 고정 키 (talk_message 권한 필요)
+KAKAO_REST_API_KEY=your_kakao_rest_api_key
+KAKAO_CLIENT_SECRET=your_kakao_client_secret
+
+# (선택) 초기 DB 시드 전 fallback용 동적 토큰
+# DB 전환 완료 후에는 kakao_tokens 테이블이 우선 사용됩니다.
+KAKAO_ACCESS_TOKEN=your_kakao_access_token
+KAKAO_REFRESH_TOKEN=your_kakao_refresh_token
+```
+
+## 8. 실행 방법
+
+```bash
+npm install
+npm run dev
+```
+
+브라우저에서 `http://localhost:3000`으로 접속합니다.
+</file>
+
+<file path="lib/gathering-close.ts">
+import { supabaseAdmin } from './supabaseAdmin';
+import { notifyCloseWithMeta, type CloseNotifyPayload } from './kakao-notify';
+import { formatKstTimestamp, insertCronRunLog } from './cron-run-log';
+
+export interface CloseGatheringOptions {
+  source: 'AUTO_CLOSE' | 'MANUAL_CLOSE';
+  actorId: string;
+  path: string;
+  ipAddress: string;
+  userAgent: string;
+  requireLobbyPlayers?: boolean;
+  startedAtKst?: string;
+  location?: string;
+  startTime?: string;
+  memo?: string;
+}
+
+export interface CloseGatheringResult {
+  httpStatus: number;
+  success: boolean;
+  closed: boolean;
+  reason?: string;
+  dateStr: string;
+  gatheringId?: string;
+  finishedGamesCount?: number;
+  regularCount?: number;
+  guestCount?: number;
+  message?: string;
+}
+
+export function getKstDateString(date = new Date()): string {
+  const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
+  return kst.toISOString().slice(0, 10);
+}
+
+export function getClientIp(headersList: Headers): string {
+  const rawIp =
+    headersList.get('x-vercel-forwarded-for') ||
+    headersList.get('x-forwarded-for')?.split(',')[0].trim() ||
+    headersList.get('x-real-ip') ||
+    '127.0.0.1';
+  return rawIp === '::1' || rawIp === '::ffff:127.0.0.1' ? '127.0.0.1' : rawIp;
+}
+
+async function writeCloseLog(
+  options: CloseGatheringOptions,
+  status: 'SUCCESS' | 'FAILED',
+  reason: string | null = null
+) {
+  await supabaseAdmin.from('admin_access_logs').insert([
+    {
+      admin_id: options.actorId,
+      status,
+      action_type: options.source,
+      path: options.path,
+      ip_address: options.ipAddress,
+      user_agent: options.userAgent,
+      failure_reason: reason,
+    },
+  ]);
+}
+
+export async function executeGatheringClose(
+  options: CloseGatheringOptions
+): Promise<CloseGatheringResult> {
+  const todayDate = getKstDateString();
+  const startedAtKst = options.startedAtKst ?? formatKstTimestamp();
+  const location = options.location?.trim() || '영등포다목적배드민턴체육관';
+  const startTime = options.startTime?.trim() || '18:20 - 21:30';
+  const memo = options.memo?.trim() || '정기 정모';
+
+  try {
+    // 기존 lobby 선별 체크는 제거하고 players / courts 전체를 조회
+    const [{ data: allPlayers, error: playersError }, { data: allCourts, error: courtsError }] =
+      await Promise.all([
+        supabaseAdmin.from('players').select('*'),
+        supabaseAdmin.from('courts').select('*'),
+      ]);
+
+    if (playersError) throw new Error(`선수 목록 조회 실패: ${playersError.message}`);
+    if (courtsError) throw new Error(`코트 목록 조회 실패: ${courtsError.message}`);
+
+    // lobby 상태 필터를 쓰지 않고, players 테이블에 1명이라도 있으면 자동 마감 대상으로 판단
+    if (!allPlayers || allPlayers.length === 0) {
+      if (options.source === 'AUTO_CLOSE') {
+        await insertCronRunLog({
+          dateKst: todayDate,
+          startedAtKst,
+          status: 'SKIPPED_NO_PLAYERS',
+          playersCount: 0,
+          courtsCount: allCourts?.length ?? 0,
+          ipAddress: options.ipAddress,
+          userAgent: options.userAgent,
+        });
+      }
+      return {
+        httpStatus: 200,
+        success: true,
+        closed: false,
+        reason: 'no_players',
+        dateStr: todayDate,
+      };
+    }
+
+    const { data: existingGatherings, error: existingError } = await supabaseAdmin
+      .from('gatherings')
+      .select('id')
+      .eq('gathering_date', todayDate)
+      .limit(1);
+
+    if (existingError) {
+      await writeCloseLog(options, 'FAILED', `기존 정모 조회 오류: ${existingError.message}`);
+      if (options.source === 'AUTO_CLOSE') {
+        await insertCronRunLog({
+          dateKst: todayDate,
+          startedAtKst,
+          status: 'ERROR',
+          playersCount: allPlayers.length,
+          courtsCount: allCourts?.length ?? 0,
+          errorMessage: `기존 정모 조회 오류: ${existingError.message}`,
+          ipAddress: options.ipAddress,
+          userAgent: options.userAgent,
+        });
+      }
+      return {
+        httpStatus: 500,
+        success: false,
+        closed: false,
+        reason: 'existing_gathering_query_failed',
+        dateStr: todayDate,
+        message: '기존 정모 조회 실패',
+      };
+    }
+
+    if (existingGatherings && existingGatherings.length > 0) {
+      const reason = `중복 정모 오류: ${todayDate} 일자에 이미 정모가 존재함`;
+      await writeCloseLog(options, 'FAILED', reason);
+
+      const dupPayload: CloseNotifyPayload = {
+        source: options.source,
+        trigger: options.source,
+        dateStr: todayDate,
+        status: 'DUPLICATE',
+        closed: false,
+        actor: options.actorId,
+        reason: 'duplicate_gathering_today',
+      };
+      const notifyMeta = await notifyCloseWithMeta(dupPayload);
+
+      if (options.source === 'AUTO_CLOSE') {
+        await insertCronRunLog({
+          dateKst: todayDate,
+          startedAtKst,
+          status: 'DUPLICATE',
+          playersCount: allPlayers.length,
+          courtsCount: allCourts?.length ?? 0,
+          tokenRefreshed: notifyMeta.tokenRefreshed,
+          retryAttempted: notifyMeta.retryAttempted,
+          retryOk: notifyMeta.retryOk,
+          notifyOk: notifyMeta.sent,
+          errorMessage: notifyMeta.errorMessage ?? 'duplicate_gathering_today',
+          ipAddress: options.ipAddress,
+          userAgent: options.userAgent,
+        });
+      }
+
+      return {
+        httpStatus: 409,
+        success: false,
+        closed: false,
+        reason: 'duplicate_gathering_today',
+        dateStr: todayDate,
+        message: '오늘 일자로 이미 등록된 정모 기록이 있습니다.',
+      };
+    }
+
+    const activeCourts = (allCourts || []).filter(
+      (c) => c.start_time !== null && c.start_time !== undefined
+    );
+
+    if (options.source === 'MANUAL_CLOSE' && activeCourts.length > 0) {
+      return {
+        httpStatus: 409,
+        success: false,
+        closed: false,
+        reason: 'active_games_exist',
+        dateStr: todayDate,
+        message: '현재 진행 중인 경기가 있습니다.',
+      };
+    }
+
+    const finishedAt = Date.now();
+    let workingPlayers = [...allPlayers];
+
+    if (activeCourts.length > 0) {
+      const activeCourtIds = new Set(activeCourts.map((c) => c.id));
+
+      for (const court of activeCourts) {
+        const { error: resetCourtError } = await supabaseAdmin
+          .from('courts')
+          .update({ start_time: null })
+          .eq('id', court.id);
+        if (resetCourtError) {
+          throw new Error(`진행 중 코트(${court.title}) 초기화 실패: ${resetCourtError.message}`);
+        }
+      }
+
+      const playersToFinish = workingPlayers.filter((p) => activeCourtIds.has(p.status));
+      for (const p of playersToFinish) {
+        const nextCount = (Number(p.count) || 0) + 1;
+        const { error: updatePlayerError } = await supabaseAdmin
+          .from('players')
+          .update({
+            status: 'lobby',
+            count: nextCount,
+            last_game_end_time: finishedAt,
+          })
+          .eq('id', p.id);
+
+        if (updatePlayerError) {
+          throw new Error(`진행 중 경기 선수(${p.name}) 종료 처리 실패: ${updatePlayerError.message}`);
+        }
+      }
+
+      workingPlayers = workingPlayers.map((p) =>
+        activeCourtIds.has(p.status)
+          ? {
+              ...p,
+              status: 'lobby',
+              count: (Number(p.count) || 0) + 1,
+              last_game_end_time: finishedAt,
+            }
+          : p
+      );
+    }
+
+    const { data: newGathering, error: gatheringError } = await supabaseAdmin
+      .from('gatherings')
+      .insert([{ gathering_date: todayDate, location, start_time: startTime, memo }])
+      .select()
+      .single();
+
+    if (gatheringError || !newGathering) {
+      throw new Error(`정모 생성 실패: ${gatheringError?.message || '데이터 없음'}`);
+    }
+
+    const [{ data: allMembers, error: membersError }, { data: existingAttendances, error: attError }] =
+      await Promise.all([
+        supabaseAdmin.from('members').select('id, name, age, gender'),
+        supabaseAdmin.from('attendances').select('member_id').eq('attended_date', todayDate),
+      ]);
+
+    if (membersError) throw new Error(`회원 목록 조회 실패: ${membersError.message}`);
+    if (attError) throw new Error(`기존 출석 조회 실패: ${attError.message}`);
+
+    const alreadyCheckedMemberIds = new Set(existingAttendances?.map((a) => a.member_id) || []);
+    const attendanceInserts: { gathering_id: string; member_id: string; attended_date: string }[] = [];
+    const guestAttendanceInserts: {
+      name: string;
+      age: string;
+      gender: string;
+      grade: string;
+      gathering_id: string;
+      attended_date: string;
+    }[] = [];
+
+    for (const p of workingPlayers) {
+      const matchedMember = allMembers?.find(
+        (m) =>
+          m.name.trim() === String(p.name || '').trim() &&
+          String(m.age || '').replace(/[^0-9]/g, '') ===
+            String(p.age || '').replace(/[^0-9]/g, '') &&
+          m.gender === p.gender
+      );
+
+      if (matchedMember) {
+        if (!alreadyCheckedMemberIds.has(matchedMember.id)) {
+          attendanceInserts.push({
+            gathering_id: newGathering.id,
+            member_id: matchedMember.id,
+            attended_date: todayDate,
+          });
+          alreadyCheckedMemberIds.add(matchedMember.id);
+        }
+      } else {
+        guestAttendanceInserts.push({
+          name: p.name,
+          age: p.age,
+          gender: p.gender,
+          grade: p.grade,
+          gathering_id: newGathering.id,
+          attended_date: todayDate,
+        });
+      }
+    }
+
+    if (attendanceInserts.length > 0) {
+      const { error: attInsertErr } = await supabaseAdmin.from('attendances').insert(attendanceInserts);
+      if (attInsertErr) throw new Error(`정회원 출석 저장 실패: ${attInsertErr.message}`);
+    }
+
+    if (guestAttendanceInserts.length > 0) {
+      const { error: guestInsertErr } = await supabaseAdmin
+        .from('guest_attendances')
+        .insert(guestAttendanceInserts);
+      if (guestInsertErr) throw new Error(`게스트 출석 저장 실패: ${guestInsertErr.message}`);
+    }
+
+    const { error: deleteErr } = await supabaseAdmin.from('players').delete().neq('id', '0');
+    if (deleteErr) throw new Error(`당일 선수 데이터 초기화 실패: ${deleteErr.message}`);
+
+    const summary =
+      options.source === 'AUTO_CLOSE'
+        ? `자동 마감 완료 (정회원 ${attendanceInserts.length}명, 게스트 ${guestAttendanceInserts.length}명, 선종료 코트 ${activeCourts.length}개)`
+        : `수동 마감 완료 (정회원 ${attendanceInserts.length}명, 게스트 ${guestAttendanceInserts.length}명)`;
+
+    await writeCloseLog(options, 'SUCCESS', summary);
+
+    // 카카오 알림 발송 + 401 갱신/재시도 메타데이터 수집
+    const notifyMeta = await notifyCloseWithMeta({
+      source: options.source,
+      trigger: options.source,
+      dateStr: todayDate,
+      status: 'SUCCESS',
+      closed: true,
+      gatheringId: newGathering.id,
+      location,
+      startTime,
+      memberCount: attendanceInserts.length,
+      guestCount: guestAttendanceInserts.length,
+      forcedEndedCourts: activeCourts.length,
+      actor: options.actorId,
+    });
+
+    // 자동 마감일 때만 진단 테이블에 실행/토큰/알림 결과 기록
+    if (options.source === 'AUTO_CLOSE') {
+      await insertCronRunLog({
+        dateKst: todayDate,
+        startedAtKst,
+        status: 'CLOSED',
+        playersCount: allPlayers.length,
+        courtsCount: allCourts?.length ?? 0,
+        forcedEndedCourts: activeCourts.length,
+        tokenRefreshed: notifyMeta.tokenRefreshed,
+        retryAttempted: notifyMeta.retryAttempted,
+        retryOk: notifyMeta.retryOk,
+        notifyOk: notifyMeta.sent,
+        errorMessage: notifyMeta.errorMessage ?? null,
+        ipAddress: options.ipAddress,
+        userAgent: options.userAgent,
+      });
+    }
+
+    return {
+      httpStatus: 200,
+      success: true,
+      closed: true,
+      dateStr: todayDate,
+      gatheringId: newGathering.id,
+      finishedGamesCount: activeCourts.length,
+      regularCount: attendanceInserts.length,
+      guestCount: guestAttendanceInserts.length,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '알 수 없는 서버 오류';
+    console.error('정모 마감 오류:', error);
+    try {
+      await writeCloseLog(options, 'FAILED', message);
+    } catch (logErr) {
+      console.error('마감 오류 로그 기록 실패:', logErr);
+    }
+
+    const notifyMeta = await notifyCloseWithMeta({
+      source: options.source,
+      trigger: options.source,
+      dateStr: todayDate,
+      status: 'ERROR',
+      closed: false,
+      actor: options.actorId,
+      reason: message,
+    });
+
+    if (options.source === 'AUTO_CLOSE') {
+      await insertCronRunLog({
+        dateKst: todayDate,
+        startedAtKst,
+        status: 'ERROR',
+        tokenRefreshed: notifyMeta.tokenRefreshed,
+        retryAttempted: notifyMeta.retryAttempted,
+        retryOk: notifyMeta.retryOk,
+        notifyOk: notifyMeta.sent,
+        errorMessage: message,
+        ipAddress: options.ipAddress,
+        userAgent: options.userAgent,
+      });
+    }
+
+    return {
+      httpStatus: 500,
+      success: false,
+      closed: false,
+      dateStr: todayDate,
+      message: '정모 종료 처리 중 오류가 발생했습니다.',
+    };
+  }
+}
+</file>
+
+<file path="lib/kakao-notify.ts">
+// 카카오톡 '나에게 보내기' 알림 발송 및 401 만료 시 DB 기반 토큰 자동 갱신
+
+import { loadKakaoTokens, saveKakaoTokens } from './kakao-token-store';
+
+export type CloseNotifyTrigger = 'MANUAL_CLOSE' | 'AUTO_CLOSE';
+export type CloseNotifyStatus = 'SUCCESS' | 'DUPLICATE' | 'ERROR';
+
+export interface CloseNotifyPayload {
+  source?: CloseNotifyTrigger;
+  trigger?: CloseNotifyTrigger;
+  dateStr: string;
+  status?: CloseNotifyStatus;
+  closed?: boolean;
+  gatheringId?: string | number | null;
+  memberCount?: number;
+  regularCount?: number;
+  guestCount?: number;
+  forcedEndedCourts?: number;
+  finishedGamesCount?: number;
+  location?: string;
+  startTime?: string;
+  actor?: string;
+  reason?: string;
+  errorMessage?: string;
+}
+
+// 카카오 알림 발송 및 401 자가 복구(갱신+재시도) 결과를 호출부에 전달하기 위한 메타 정보
+export interface CloseNotifyMeta {
+  sent: boolean;               // 최종 발송 성공 여부
+  tokenRefreshed: boolean;     // refreshKakaoToken 성공 및 DB 저장 여부
+  retryAttempted: boolean;     // 401 발생으로 재시도를 시도했는지 여부
+  retryOk: boolean | null;     // 2차 postMemo 응답 성공 여부 (재시도 없으면 null)
+  errorMessage?: string;       // 실패 원인 요약
+}
+
+interface RefreshedTokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+/**
+ * refresh_token으로 새 access_token(및 회전 시 새 refresh_token)을 발급받고
+ * 결과를 즉시 Supabase DB에 저장합니다.
+ */
+async function refreshKakaoToken(refreshToken: string): Promise<RefreshedTokens | null> {
+  const restApiKey = process.env.KAKAO_REST_API_KEY;
+  const clientSecret = process.env.KAKAO_CLIENT_SECRET;
+  if (!restApiKey || !refreshToken) return null;
+
+  const params = new URLSearchParams({
+    grant_type: 'refresh_token',
+    client_id: restApiKey,
+    refresh_token: refreshToken,
+  });
+  if (clientSecret) {
+    params.set('client_secret', clientSecret);
+  }
+
+  const res = await fetch('https://kauth.kakao.com/oauth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
+    body: params,
+  });
+
+  if (!res.ok) {
+    const errorBody = await res.text().catch(() => '');
+    console.error('[kakao-notify] token refresh failed:', res.status, errorBody);
+    return null;
+  }
+
+  const data = (await res.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+  };
+
+  if (!data.access_token) {
+    console.error('[kakao-notify] token refresh response missing access_token');
+    return null;
+  }
+
+  const nextTokens: RefreshedTokens = {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token ?? refreshToken,
+  };
+
+  await saveKakaoTokens(nextTokens);
+  return nextTokens;
+}
+
+function resolveStatus(payload: CloseNotifyPayload): CloseNotifyStatus {
+  if (payload.status) return payload.status;
+  if (payload.closed) return 'SUCCESS';
+  if (payload.reason === 'duplicate_gathering_today') return 'DUPLICATE';
+  return 'ERROR';
+}
+
+/**
+ * 마감 결과를 '나에게 보내기' 텍스트 메시지로 포맷팅합니다.
+ */
+function formatCloseMessage(payload: CloseNotifyPayload): string {
+  const effectiveSource = payload.source ?? payload.trigger ?? 'MANUAL_CLOSE';
+  const modeLabel =
+    effectiveSource === 'AUTO_CLOSE' ? '자동 마감(23:00)' : '수동 마감(버튼)';
+  const status = resolveStatus(payload);
+  const memberCount = payload.memberCount ?? payload.regularCount;
+  const guestCount = payload.guestCount;
+  const forcedEndedCourts = payload.forcedEndedCourts ?? payload.finishedGamesCount;
+  const reason = payload.reason ?? payload.errorMessage;
+
+  const lines = [
+    `[정모 마감 알림] ${modeLabel}`,
+    `일자: ${payload.dateStr}`,
+    `상태: ${status}`,
+  ];
+
+  if (payload.location) {
+    lines.push(`장소: ${payload.location}`);
+  }
+  if (payload.startTime) {
+    lines.push(`시간: ${payload.startTime}`);
+  }
+  if (payload.gatheringId != null) {
+    lines.push(`정모 ID: ${payload.gatheringId}`);
+  }
+  if (memberCount != null || guestCount != null) {
+    lines.push(`출석: 정회원 ${memberCount ?? 0}명 / 게스트 ${guestCount ?? 0}명`);
+  }
+  if (forcedEndedCourts && forcedEndedCourts > 0) {
+    lines.push(`강제 종료 코트: ${forcedEndedCourts}개`);
+  }
+  if (payload.actor) {
+    lines.push(`처리 주체: ${payload.actor}`);
+  }
+  if (reason) {
+    lines.push(`사유: ${reason}`);
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * 카카오 '나에게 보내기' 기본 텍스트 템플릿 API 호출
+ */
+async function postMemo(
+  accessToken: string,
+  text: string,
+  linkUrl: string
+): Promise<Response> {
+  const templateObject = JSON.stringify({
+    object_type: 'text',
+    text,
+    link: {
+      web_url: linkUrl,
+      mobile_web_url: linkUrl,
+    },
+  });
+
+  return fetch('https://kapi.kakao.com/v2/api/talk/memo/default/send', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
+    },
+    body: new URLSearchParams({ template_object: templateObject }),
+  });
+}
+
+/**
+ * DB 토큰으로 알림을 발송하고, access_token 만료(401) 시 1회 갱신 후 재시도하며
+ * 갱신/재시도 메타데이터를 함께 반환합니다.
+ */
+export async function sendKakaoCloseNotificationWithMeta(
+  payload: CloseNotifyPayload
+): Promise<CloseNotifyMeta> {
+  // 1. DB(kakao_tokens) 우선, 없으면 env fallback으로 토큰 로드
+  const tokens = await loadKakaoTokens();
+  if (!tokens) {
+    console.error('[kakao-notify] no tokens available in DB or env');
+    return {
+      sent: false,
+      tokenRefreshed: false,
+      retryAttempted: false,
+      retryOk: null,
+      errorMessage: 'no tokens available in DB or env',
+    };
+  }
+
+  const baseUrl =
+    process.env.NEXT_PUBLIC_APP_URL || 'https://nwmns-app.vercel.app';
+  const linkUrl = `${baseUrl}/admin/access-logs`;
+  const text = formatCloseMessage(payload);
+
+  let tokenRefreshed = false;
+  let retryAttempted = false;
+  let retryOk: boolean | null = null;
+
+  // 2. 1차 발송 시도
+  let res = await postMemo(tokens.accessToken, text, linkUrl);
+
+  // 3. access_token 만료(401) 시 refresh_token으로 1회 갱신 후 재시도
+  if (res.status === 401) {
+    retryAttempted = true;
+    const refreshed = await refreshKakaoToken(tokens.refreshToken);
+    if (!refreshed) {
+      return {
+        sent: false,
+        tokenRefreshed: false,
+        retryAttempted: true,
+        retryOk: false,
+        errorMessage: 'token refresh failed after 401',
+      };
+    }
+    tokenRefreshed = true;
+    res = await postMemo(refreshed.accessToken, text, linkUrl);
+    retryOk = res.ok;
+  }
+
+  // 4. 최종 응답 실패 시 본문 에러와 함께 메타 반환
+  if (!res.ok) {
+    const errorBody = await res.text().catch(() => '');
+    const msg = `kakao send failed: ${res.status} ${errorBody}`.trim();
+    console.error('[kakao-notify]', msg);
+    return {
+      sent: false,
+      tokenRefreshed,
+      retryAttempted,
+      retryOk,
+      errorMessage: msg,
+    };
+  }
+
+  return {
+    sent: true,
+    tokenRefreshed,
+    retryAttempted,
+    retryOk,
+  };
+}
+
+export async function sendKakaoCloseNotification(
+  payload: CloseNotifyPayload
+): Promise<boolean> {
+  const meta = await sendKakaoCloseNotificationWithMeta(payload);
+  return meta.sent;
+}
+
+// 마감 본문 예외 전파를 막는 안전 래퍼 (메타 포함)
+export async function notifyCloseWithMeta(
+  payload: CloseNotifyPayload
+): Promise<CloseNotifyMeta> {
+  try {
+    return await sendKakaoCloseNotificationWithMeta(payload);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'unexpected notify error';
+    console.error('[kakao-notify] unexpected error:', err);
+    return {
+      sent: false,
+      tokenRefreshed: false,
+      retryAttempted: false,
+      retryOk: null,
+      errorMessage: msg,
+    };
+  }
+}
+
+/**
+ * 마감 본문 로직을 깨뜨리지 않도록 예외를 흡수하는 안전 발송 래퍼
+ */
+export async function notifyCloseSafe(
+  payload: CloseNotifyPayload
+): Promise<boolean> {
+  const meta = await notifyCloseWithMeta(payload);
+  return meta.sent;
+}
+</file>
+
 <file path="docs/CHANGELOG.md">
 | 번호 | 날짜 | 구분 | 오류 내용 | 수정 사항 | 수정 파일 | 상태 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | 2026.07.28 | 배포 | - | 초기 버전 배포 | - | 완료 |
-| 2 | 2026.07.28 | 기능 추가 | - | 전체 대기 선수 목록 'X' 버튼 삭제, 전체 인원 수 표시 | `app/page.tsx` | 완료 |
-| 3 | 2026.07.28 | 기능 추가 | - | 모바일 표준화, 전체 대기 선수 클릭 이동 기능 추가, 선수 등록 접기/펼치기 추가 | `app/page.tsx` | 완료 |
-| 4 | 2026.07.28 | 오류 수정 | 코트 종료 시 4명이 아닌 경우에도 종료 가능 | 해당 코트에 4명이 아닌 경우 경기 시작/종료 불가 처리 | `app/page.tsx` | 완료 |
-| 5 | 2026.07.29 | 기능 추가 | - | 구글 시트 데이터 전송, 코트 기본 크기 변경, 코트 이름 실시간 변경 추가 | `app/page.tsx` | 완료 |
-| 6 | 2026.07.29 | UI/UX 개선 | - | 관리자·사용자 화면 명칭 변경, 선수 등록 패널 크기 변경 | `app/page.tsx` | 완료 |
-| 7 | 2026.07.29 | 기능 추가 | - | 레슨 코트 추가(인원 제한 없음, 사용자 모드 미노출) | `app/page.tsx` | 완료 |
-| 8 | 2026.07.29 | 기능 추가 | - | 경기 시간 타이머 및 경기 시작 버튼 생성 | `app/page.tsx` | 완료 |
-| 9 | 2026.07.29 | 배포 | - | `app/page.tsx` 화면 코드 컴포넌트 세분화 | `app/page.tsx`<br>`app/components/AdminSidebar.tsx`<br>`app/components/CourtSection.tsx` <br>`app/types/index.ts` | 완료 |
-| 10 | 2026.07.29 | 오류 수정 | 게임 중인 코트가 있어도 종료/전송 버튼 실행 가능 | 진행 중인 경기가 있을 때 버튼 비활성화 제어 추가 | `app/page.tsx` | 완료 |
-| 11 | 2026.07.29 | 배포 | - | 주요 코드 주석 추가 | `app/page.tsx` <br>`app/components/AdminSidebar.tsx`<br>`app/components/CourtSection.tsx`<br>`app/types/index.ts` | 완료 |
-| 12 | 2026.07.30 | 기능 추가 | - | 관리자 메뉴 추가(회원 명단 관리, 정모 일정 관리, 회원별 출석 관리) | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CourtSection.tsx`<br>`app/components/CustomPopup.tsx`<br>`app/components/LobbyPanel.tsx`<br>`app/page.tsx` | 완료 |
-| 13 | 2026.07.31 | 기능 추가 | - | 관리자 모드 진입 버튼 생성 | `app/components/LobbyPanel.tsx`<br>`app/page.tsx` | 완료 |
-| 14 | 2026.07.31 | 오류 수정 | 관리자 페이지 URL 직접 접근 시 진입 가능 | 세션 검사 로직 추가 | `app/admin/layout.tsx`, `app/page.tsx` | 완료 |
-| 15 | 2026.08.03 | 오류 수정 | 모임 참석 테이블 특정 컬럼 `null` 처리 현상 | 저장/처리 로직 순서 변경 | `app/admin/attendance/page.tsx` | 완료 |
-| 16 | 2026.08.04 | 기능 추가 | - | 선수 마지막 경기 시간 파악, 회원 급수 수정, 정모 장소·시간·비고 수정 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CourtSection.tsx`<br>`app/components/LobbyPanel.tsx`<br>`app/types/index.ts` | 완료 |
-| 17 | 2026.08.04 | 기능 추가 | - | 3경기 이상 같이 뛴 선수 표시, 정모 삭제 시 연관 테이블 삭제, 종료 코트 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | 완료 |
-| 18 | 2026.08.04 | 기능 추가 | - | 팝업 첫 포커스 '확인' 버튼 지정, 전체 대기 선수 정렬 순서 버튼 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/layout.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CustomPopup.tsx`<br>`app/components/LobbyPanel.tsx`<br>`app/page.tsx` | 완료 |
-| 19 | 2026.08.04 | 배포 | - | 디자인 통일화 및 회원 명단 수정/삭제 기능 반영 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/member-attendance/page.tsx` | 완료 |
-| 20 | 2026.08.04 | 오류 수정 | 오늘의 정모 종료 시 중간 이탈 가능, 3회 이상 같이 뛴 선수 중복 표시 오류 | 비동기 처리 보완 및 중복 표시 로직 수정 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx`<br>`app/components/LobbyPanel.tsx` | 완료 |
-| 21 | 2026.08.05 | 기능 추가 | - | 종료 코트 사용자 모드 비노출, 회원 삭제 시 비활성화(`del_type`) 보관 및 조회 쿼리 수정, 삭제 사유 컬럼 추가, 모임장·운영진 삭제 버튼 비활성화 | `app/admin/courts/page.tsx`<br>`app/admin/layout.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CourtSection.tsx` | 완료 |
-| 22 | 2026.08.06 | 기능 추가 | - | 회원별 출석 관리 월간 참여 기록 팝업 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/member-attendance/page.tsx` | 완료 |
-| 23 | 2026.08.06 | 기능 추가 | - | 회원 등록 시 탈퇴자 명단 확인 후 재가입/복구 또는 신규 가입 처리 추가 | `app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx` | 완료 |
-| 24 | 2026.08.06 | UI/UX 개선 | - | 게스트 뱃지 스타일 개선 | `app/admin/attendance/page.tsx` | 완료 |
-| 25 | 2026.08.18 | 기능 추가 | - | 회원별 출석 참석 횟수 기준 검색 유동화 | `app/admin/member-attendance/page.tsx` | 완료 |
-| 26 | 2026.08.18 | 기능 추가 | - | 회원 명단·회원별 출석 비고 컬럼 및 검색 조건 추가 | `app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx` | 완료 |
-| 27 | 2026.08.20 | 기능 추가 | - | 코트 화면 네트워크 오류 대비 롤백 처리, 회원 삭제 시 즉시 물리 삭제 대신 비활성화 분기 | `app/admin/courts/page.tsx`<br>`app/admin/members/page.tsx` | 완료 |
-| 28 | 2026.08.20 | 기능 수정 | - | 경기 종료 시 자동 이동 제거 및 대기 코트 이동 버튼 추가, 모바일 한 줄 2코트 배치 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | 완료 |
-| 29 | 2026.08.20 | 오류 수정 | 사이트 이탈 시 중복 매칭 체크 데이터 손실 | 로컬 스토리지 저장 연동으로 변경 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | 완료 |
-| 30 | 2026.08.20 | 기능 추가 | - | 로그인 시 세션 토큰 발급 및 검증 흐름 추가 | `app/admin/layout.tsx`, `app/page.tsx`<br>`app/api/admin/login/route.ts`<br>`app/api/admin/auth/route.ts` | 완료 |
-| 31 | 2026.09.02 | 기능 추가 | - | 탈퇴 회원 복구 시 가입일자 지정 기능 추가, 회원별 출석 CSV(엑셀) 다운로드 추가 | `app/admin/member-attendance/page.tsx`<br>`app/admin/member-delete/page.tsx` | 완료 |
-| 32 | 2026.10.20 | 오류 수정 | 회원 등록 시 가입 일자 `00:00:00` 고정으로 정렬 순서 어긋남 | 가입 일자 시각을 현재 시각 기준으로 저장하도록 변경 | `app/admin/members/page.tsx` | 완료 |
-| 33 | 2026.10.27 | UI/UX 개선 | - | 테이블·그리드 너비 고정으로 레이아웃 흔들림 개선 | 관리자 페이지 전반 | 완료 |
-| 34 | 2026.10.27 | 기능 추가 | - | `bcryptjs` 기반 관리자 비밀번호 암호화 적용 | `package.json`, `package-lock.json`<br>`app/api/admin/login/route.ts` | 완료 |
-| 35 | 2026.11.05 | 기능 추가 | 게임 코트만 추가 가능 | 게임 코트·대기 코트 선택 팝업 추가 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | 완료 |
-| 36 | 2026.11.05 | 기능 추가 | - | 관리자 접속 및 활동 로그 관리 페이지 및 기록 API 추가 | `app/admin/access-logs/page.tsx`<br>`app/api/admin/log/route.ts`<br>`app/components/AdminActivityTracker.tsx` | 완료 |
-| 37 | 2026.11.06 | 기능 추가 | - | 회원·정모·탈퇴 복구/영구삭제 활동 로그 및 로그인 보안 강화 추가 | `middleware.ts`<br>`app/api/admin/login/route.ts`<br>`app/admin/members/page.tsx`<br>`app/admin/attendance/page.tsx`<br>`app/admin/member-delete/page.tsx` | 완료 |
-| 38 | 2026.11.17 | 기능 추가 | - | 페이지네이션 10단위 블록 표시, 운영진 권한 부여/해제 로그 기록 추가 | `app/admin/access-logs/page.tsx`<br>`app/admin/attendance/page.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/member-delete/page.tsx`<br>`app/admin/members/page.tsx` | 완료 |
-| 39 | 2026.11.24 | 오류 수정 | 회원 출석 상세 보기 팝업 미호출 현상 | 팝업 상태 및 달력 렌더링 로직 수정 | `app/admin/member-attendance/page.tsx` | 완료 |
-| 40 | 2026.12.08 | 기능 추가 | - | 자주 찾는 회원 즐겨찾기 기능 추가 및 로그 추적 로직 정비 | `app/admin/access-logs/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/admin/layout.tsx`<br>`app/api/admin/log/route.ts`<br>`app/components/AdminActivityTracker.tsx` | 완료 |
-| 41 | 2026.12.11 | 기능 추가 | - | 실행 취소(Undo) 스택 및 4인 추천 매칭 팝업·자동 배정 추가 | `app/admin/courts/page.tsx`<br>`app/components/LobbyPanel.tsx` | 완료 |
-| 42 | 2026.12.11 | 기능 추가 | - | 경기 15/20분 경과 강조 표시 및 사용자 화면 선수 검색 하이라이트 추가 | `app/page.tsx`<br>`app/components/CourtSection.tsx` | 완료 |
-| 43 | 2026.12.11 | 기능 수정 | - | 회원 명단 테이블 행에서 바로 삭제 실행 가능하도록 버튼 배치 변경 | `app/admin/members/page.tsx` | 완료 |
-| 44 | 2026.12.16 | 기능 수정 | - | 게스트 현장 등록 시 생년월일 입력칸 및 필수 검증 제거 | `app/admin/courts/page.tsx`<br>`app/components/LobbyPanel.tsx` | 완료 |
-| 45 | 2026.12.17 | 오류 수정 | 로그아웃 시 활동 로그의 `admin_id`가 `UNKNOWN`으로 기록됨 | 로그아웃 API에서 쿠키 삭제 전 `admin_id` 조회 및 `LOGOUT` 로그 선기록으로 순서 변경 | `app/api/admin/auth/route.ts`<br>`app/admin/layout.tsx` | 완료 |
-| 46 | 2026.12.17 | 오류 수정 | 대기 코트 단체 이동 시 뒷 순번 선수 누락 | `order_idx` 기준 실제 앞 대기 코트 참조 및 빈 코트 조건으로 수정 | `app/admin/courts/page.tsx` | 완료 |
-| 47 | 2026.12.17 | 데이터 정비 | 탈퇴 회원 복구 시 `created_at` 시간 포맷 불일치 | 현재 시각 기준 UTC(`Z`) 포맷으로 통일 및 안내 문구 수정 | `app/admin/member-delete/page.tsx` | 완료 |
-| 48   | 2026.12.17           | 기능 추가       | -                                  | 23시에 회원 명단 테이블에 선수가 등록되어있다면 자동 모임 종료                                     | `vercel.json`<br>`app/admin/access-logs/page.tsx`<br>`app/api/cron/auto-close/route.ts`<br>`vercle에 환경변수 추가`<br>`.env.local에 환경변수 추가`                                   | 완료   |
-| 49     | 2026.12.18                     | 기능 추가            | -                                  | 당일 모임 종료 시에 카카오톡 내게보내기로 알람 전송                                                                         | `app/admin/access-logs/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/api/admin/close-gathering/route.ts`<br>`app/api/cron/auto-close/route.ts`<br>`lib/gathering-close.ts`<br>`lib/kakao-notify.ts`                                                                                                                                       | 완료     |
-| 50       | 2026.12.18                               | 오류 수정                 | 토큰 값 유효기간이 존재, 추후 알람 발송 누락                                   | `vercel` 환경변수에 입력했던 토큰 값을 DB에서 관리                                                                                                      | `lib/gathering-close.ts`<br>`lib/kakao-notify.ts`<br>`lib/kakao-token-store.ts`                                                                                                                                                                      | 완료     |
-|          |                                          |                       |                                                              |                                                                                                                                        |                                                                                                                                                                                               |      |
+| 1 | 2026.07.28 | 배포 | - | 초기 버전 배포 | - | ○ |
+| 2 | 2026.07.28 | 기능 추가 | - | 전체 대기 선수 목록 'X' 버튼 삭제, 전체 인원 수 표시 | `app/page.tsx` | ○ |
+| 3 | 2026.07.28 | 기능 추가 | - | 모바일 표준화, 전체 대기 선수 클릭 이동 기능 추가, 선수 등록 접기/펼치기 추가 | `app/page.tsx` | ○ |
+| 4 | 2026.07.28 | 오류 수정 | 코트 종료 시 4명이 아닌 경우에도 종료 가능 | 해당 코트에 4명이 아닌 경우 경기 시작/종료 불가 처리 | `app/page.tsx` | ○ |
+| 5 | 2026.07.29 | 기능 추가 | - | 구글 시트 데이터 전송, 코트 기본 크기 변경, 코트 이름 실시간 변경 추가 | `app/page.tsx` | ○ |
+| 6 | 2026.07.29 | UI/UX 개선 | - | 관리자·사용자 화면 명칭 변경, 선수 등록 패널 크기 변경 | `app/page.tsx` | ○ |
+| 7 | 2026.07.29 | 기능 추가 | - | 레슨 코트 추가(인원 제한 없음, 사용자 모드 미노출) | `app/page.tsx` | ○ |
+| 8 | 2026.07.29 | 기능 추가 | - | 경기 시간 타이머 및 경기 시작 버튼 생성 | `app/page.tsx` | ○ |
+| 9 | 2026.07.29 | 배포 | - | `app/page.tsx` 화면 코드 컴포넌트 세분화 | `app/page.tsx`<br>`app/components/AdminSidebar.tsx`<br>`app/components/CourtSection.tsx` <br>`app/types/index.ts` | ○ |
+| 10 | 2026.07.29 | 오류 수정 | 게임 중인 코트가 있어도 종료/전송 버튼 실행 가능 | 진행 중인 경기가 있을 때 버튼 비활성화 제어 추가 | `app/page.tsx` | ○ |
+| 11 | 2026.07.29 | 배포 | - | 주요 코드 주석 추가 | `app/page.tsx` <br>`app/components/AdminSidebar.tsx`<br>`app/components/CourtSection.tsx`<br>`app/types/index.ts` | ○ |
+| 12 | 2026.07.30 | 기능 추가 | - | 관리자 메뉴 추가(회원 명단 관리, 정모 일정 관리, 회원별 출석 관리) | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CourtSection.tsx`<br>`app/components/CustomPopup.tsx`<br>`app/components/LobbyPanel.tsx`<br>`app/page.tsx` | ○ |
+| 13 | 2026.07.31 | 기능 추가 | - | 관리자 모드 진입 버튼 생성 | `app/components/LobbyPanel.tsx`<br>`app/page.tsx` | ○ |
+| 14 | 2026.07.31 | 오류 수정 | 관리자 페이지 URL 직접 접근 시 진입 가능 | 세션 검사 로직 추가 | `app/admin/layout.tsx`, `app/page.tsx` | ○ |
+| 15 | 2026.08.03 | 오류 수정 | 모임 참석 테이블 특정 컬럼 `null` 처리 현상 | 저장/처리 로직 순서 변경 | `app/admin/attendance/page.tsx` | ○ |
+| 16 | 2026.08.04 | 기능 추가 | - | 선수 마지막 경기 시간 파악, 회원 급수 수정, 정모 장소·시간·비고 수정 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CourtSection.tsx`<br>`app/components/LobbyPanel.tsx`<br>`app/types/index.ts` | ○ |
+| 17 | 2026.08.04 | 기능 추가 | - | 3경기 이상 같이 뛴 선수 표시, 정모 삭제 시 연관 테이블 삭제, 종료 코트 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | ○ |
+| 18 | 2026.08.04 | 기능 추가 | - | 팝업 첫 포커스 '확인' 버튼 지정, 전체 대기 선수 정렬 순서 버튼 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/layout.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CustomPopup.tsx`<br>`app/components/LobbyPanel.tsx`<br>`app/page.tsx` | ○ |
+| 19 | 2026.08.04 | 배포 | - | 디자인 통일화 및 회원 명단 수정/삭제 기능 반영 | `app/admin/attendance/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/member-attendance/page.tsx` | ○ |
+| 20 | 2026.08.04 | 오류 수정 | 오늘의 정모 종료 시 중간 이탈 가능, 3회 이상 같이 뛴 선수 중복 표시 오류 | 비동기 처리 보완 및 중복 표시 로직 수정 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx`<br>`app/components/LobbyPanel.tsx` | ○ |
+| 21 | 2026.08.05 | 기능 추가 | - | 종료 코트 사용자 모드 비노출, 회원 삭제 시 비활성화(`del_type`) 보관 및 조회 쿼리 수정, 삭제 사유 컬럼 추가, 모임장·운영진 삭제 버튼 비활성화 | `app/admin/courts/page.tsx`<br>`app/admin/layout.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/components/CourtSection.tsx` | ○ |
+| 22 | 2026.08.06 | 기능 추가 | - | 회원별 출석 관리 월간 참여 기록 팝업 추가 | `app/admin/attendance/page.tsx`<br>`app/admin/member-attendance/page.tsx` | ○ |
+| 23 | 2026.08.06 | 기능 추가 | - | 회원 등록 시 탈퇴자 명단 확인 후 재가입/복구 또는 신규 가입 처리 추가 | `app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx` | ○ |
+| 24 | 2026.08.06 | UI/UX 개선 | - | 게스트 뱃지 스타일 개선 | `app/admin/attendance/page.tsx` | ○ |
+| 25 | 2026.08.18 | 기능 추가 | - | 회원별 출석 참석 횟수 기준 검색 유동화 | `app/admin/member-attendance/page.tsx` | ○ |
+| 26 | 2026.08.18 | 기능 추가 | - | 회원 명단·회원별 출석 비고 컬럼 및 검색 조건 추가 | `app/admin/member-attendance/page.tsx`<br>`app/admin/members/page.tsx` | ○ |
+| 27 | 2026.08.20 | 기능 추가 | - | 코트 화면 네트워크 오류 대비 롤백 처리, 회원 삭제 시 즉시 물리 삭제 대신 비활성화 분기 | `app/admin/courts/page.tsx`<br>`app/admin/members/page.tsx` | ○ |
+| 28 | 2026.08.20 | 기능 수정 | - | 경기 종료 시 자동 이동 제거 및 대기 코트 이동 버튼 추가, 모바일 한 줄 2코트 배치 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | ○ |
+| 29 | 2026.08.20 | 오류 수정 | 사이트 이탈 시 중복 매칭 체크 데이터 손실 | 로컬 스토리지 저장 연동으로 변경 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | ○ |
+| 30 | 2026.08.20 | 기능 추가 | - | 로그인 시 세션 토큰 발급 및 검증 흐름 추가 | `app/admin/layout.tsx`, `app/page.tsx`<br>`app/api/admin/login/route.ts`<br>`app/api/admin/auth/route.ts` | ○ |
+| 31 | 2026.09.02 | 기능 추가 | - | 탈퇴 회원 복구 시 가입일자 지정 기능 추가, 회원별 출석 CSV(엑셀) 다운로드 추가 | `app/admin/member-attendance/page.tsx`<br>`app/admin/member-delete/page.tsx` | ○ |
+| 32 | 2026.10.20 | 오류 수정 | 회원 등록 시 가입 일자 `00:00:00` 고정으로 정렬 순서 어긋남 | 가입 일자 시각을 현재 시각 기준으로 저장하도록 변경 | `app/admin/members/page.tsx` | ○ |
+| 33 | 2026.10.27 | UI/UX 개선 | - | 테이블·그리드 너비 고정으로 레이아웃 흔들림 개선 | 관리자 페이지 전반 | ○ |
+| 34 | 2026.10.27 | 기능 추가 | - | `bcryptjs` 기반 관리자 비밀번호 암호화 적용 | `package.json`, `package-lock.json`<br>`app/api/admin/login/route.ts` | ○ |
+| 35 | 2026.11.05 | 기능 추가 | 게임 코트만 추가 가능 | 게임 코트·대기 코트 선택 팝업 추가 | `app/admin/courts/page.tsx`<br>`app/components/CourtSection.tsx` | ○ |
+| 36 | 2026.11.05 | 기능 추가 | - | 관리자 접속 및 활동 로그 관리 페이지 및 기록 API 추가 | `app/admin/access-logs/page.tsx`<br>`app/api/admin/log/route.ts`<br>`app/components/AdminActivityTracker.tsx` | ○ |
+| 37 | 2026.11.06 | 기능 추가 | - | 회원·정모·탈퇴 복구/영구삭제 활동 로그 및 로그인 보안 강화 추가 | `middleware.ts`<br>`app/api/admin/login/route.ts`<br>`app/admin/members/page.tsx`<br>`app/admin/attendance/page.tsx`<br>`app/admin/member-delete/page.tsx` | ○ |
+| 38 | 2026.11.17 | 기능 추가 | - | 페이지네이션 10단위 블록 표시, 운영진 권한 부여/해제 로그 기록 추가 | `app/admin/access-logs/page.tsx`<br>`app/admin/attendance/page.tsx`<br>`app/admin/member-attendance/page.tsx`<br>`app/admin/member-delete/page.tsx`<br>`app/admin/members/page.tsx` | ○ |
+| 39 | 2026.11.24 | 오류 수정 | 회원 출석 상세 보기 팝업 미호출 현상 | 팝업 상태 및 달력 렌더링 로직 수정 | `app/admin/member-attendance/page.tsx` | ○ |
+| 40 | 2026.12.08 | 기능 추가 | - | 자주 찾는 회원 즐겨찾기 기능 추가 및 로그 추적 로직 정비 | `app/admin/access-logs/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/admin/members/page.tsx`<br>`app/admin/layout.tsx`<br>`app/api/admin/log/route.ts`<br>`app/components/AdminActivityTracker.tsx` | ○ |
+| 41 | 2026.12.11 | 기능 추가 | - | 실행 취소(Undo) 스택 및 4인 추천 매칭 팝업·자동 배정 추가 | `app/admin/courts/page.tsx`<br>`app/components/LobbyPanel.tsx` | ○ |
+| 42 | 2026.12.11 | 기능 추가 | - | 경기 15/20분 경과 강조 표시 및 사용자 화면 선수 검색 하이라이트 추가 | `app/page.tsx`<br>`app/components/CourtSection.tsx` | ○ |
+| 43 | 2026.12.11 | 기능 수정 | - | 회원 명단 테이블 행에서 바로 삭제 실행 가능하도록 버튼 배치 변경 | `app/admin/members/page.tsx` | ○ |
+| 44 | 2026.12.16 | 기능 수정 | - | 게스트 현장 등록 시 생년월일 입력칸 및 필수 검증 제거 | `app/admin/courts/page.tsx`<br>`app/components/LobbyPanel.tsx` | ○ |
+| 45 | 2026.12.17 | 오류 수정 | 로그아웃 시 활동 로그의 `admin_id`가 `UNKNOWN`으로 기록됨 | 로그아웃 API에서 쿠키 삭제 전 `admin_id` 조회 및 `LOGOUT` 로그 선기록으로 순서 변경 | `app/api/admin/auth/route.ts`<br>`app/admin/layout.tsx` | ○ |
+| 46 | 2026.12.17 | 오류 수정 | 대기 코트 단체 이동 시 뒷 순번 선수 누락 | `order_idx` 기준 실제 앞 대기 코트 참조 및 빈 코트 조건으로 수정 | `app/admin/courts/page.tsx` | ○ |
+| 47 | 2026.12.17 | 데이터 정비 | 탈퇴 회원 복구 시 `created_at` 시간 포맷 불일치 | 현재 시각 기준 UTC(`Z`) 포맷으로 통일 및 안내 문구 수정 | `app/admin/member-delete/page.tsx` | ○ |
+| 48   | 2026.12.17           | 기능 추가       | -                                  | 23시에 회원 명단 테이블에 선수가 등록되어있다면 자동 모임 종료                                     | `vercel.json`<br>`app/admin/access-logs/page.tsx`<br>`app/api/cron/auto-close/route.ts`<br>`vercle에 환경변수 추가`<br>`.env.local에 환경변수 추가`                                   | ○   |
+| 49     | 2026.12.18                     | 기능 추가            | -                                  | 당일 모임 종료 시에 카카오톡 내게보내기로 알람 전송                                                                         | `app/admin/access-logs/page.tsx`<br>`app/admin/courts/page.tsx`<br>`app/api/admin/close-gathering/route.ts`<br>`app/api/cron/auto-close/route.ts`<br>`lib/gathering-close.ts`<br>`lib/kakao-notify.ts`                                                                                                                                       | ○     |
+| 50       | 2026.12.18                               | 오류 수정                 | 토큰 값 유효기간이 존재, 추후 알람 발송 누락                                   | `vercel` 환경변수에 입력했던 토큰 값을 DB에서 관리                                                                                                      | `lib/gathering-close.ts`<br>`lib/kakao-notify.ts`<br>`lib/kakao-token-store.ts`                                                                                                                                                                      | ○     |
+| 51         | 2026.12.22                                         | 오류 수정                      | 종료 마감 카카오톡 알람 23시 32분 실행                                                              | `cron`전용 에러 테이블 생성 후 로그 확인                                                                                                                                       | `app/api/cron/auto-close/route.ts`<br>`lib/cron-run-log.ts`<br>`lib/gathering-close.ts`<br>`lib/kaka-notify.ts`                                                                                                                                                                                              | △     |
+| 52           | 2026.12.22                                                   | 기능 추가                           |                                                                                       | 게스트 관리 화면 추가                                                                                                                                                                 | `app/admin/layout.tsx`<br>`app/admin/access-logs.page.tsx`<br>`app/admin/guests/page.tsx`                                                                                                                                                                                                                                                                                                             | ○      |
 </file>
 
 <file path="app/admin/access-logs/page.tsx">
@@ -1909,8 +2806,8 @@ const PATH_NAME_MAP: Record<string, string> = {
   '/admin/members': '회원 명단 관리',
   '/admin/attendance': '정모 일정 관리',
   '/admin/member-attendance': '회원별 출석 관리',
+  '/admin/guests': '게스트 관리',
   '/admin/member-delete': '탈퇴 회원 관리',
-  '/admin/member-deleter': '탈퇴 회원 관리',
   '/admin/access-logs': '로그 관리',
   '/': '메인/로그인 화면',
 };
@@ -3277,6 +4174,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     { name: '회원 명단 관리', href: '/admin/members' },
     { name: '정모 일정 관리', href: '/admin/attendance' },
     { name: '회원별 출석 관리', href: '/admin/member-attendance' },
+    { name: '게스트 관리', href: '/admin/guests' },
     { name: '탈퇴 회원 관리', href: '/admin/member-delete' },
     { name: '로그 관리', href: '/admin/access-logs' },
   ];

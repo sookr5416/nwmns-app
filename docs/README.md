@@ -6,7 +6,7 @@
 
 - **현장 운영 자동화**: 정모 현장에서 수기·엑셀로 하던 코트 배정, 대기 순번 관리, 경기 시간 타이머, 게스트 현장 등록을 실시간 웹 화면으로 전환합니다.
 - **공정한 게임 배분**: 누적 게임 수, 마지막 경기 종료 시각(휴식 시간), 급수·성별 밸런스, 중복 파트너 횟수를 고려한 **4인 추천 매칭**으로 편중 없는 게임 운영을 돕습니다.
-- **회원·게스트 및 출석 데이터 통합**: 수동 마감 버튼 또는 매일 23:00(KST) Vercel Cron 자동 마감을 통해 현장 참여 데이터를 기반으로 정회원·게스트 출석을 집계하고, 카카오톡 **'나에게 보내기'** 알림과 `cron_run_logs` 진단 이력으로 결과를 즉시 공유·검증합니다.
+- **회원·게스트 및 출석 데이터 통합**: 수동 마감 버튼 또는 매일 22:00(KST) Vercel Cron 자동 마감을 통해 현장 참여 데이터를 기반으로 정회원·게스트 출석을 집계하고, 카카오톡 **'나에게 보내기'** 알림과 `cron_run_logs` 진단 이력으로 결과를 즉시 공유·검증합니다.
 - **안전한 관리자 운영**: `httpOnly` 쿠키 기반 세션 인증, 미들웨어 접근 차단, 브루트포스 방어, 모든 주요 CRUD 및 마감 활동 로그 기록을 통해 운영 보안을 강화합니다.
 
 ## 2. 기술 스택 (Tech Stack)
@@ -19,7 +19,7 @@
 | **Hosting / Server** | Vercel (Serverless Functions) | 프로덕션 배포, 서버리스 API 실행, 환경 변수 관리 |
 | **Database / Realtime** | Supabase (`@supabase/supabase-js ^2.110.9`) | PostgreSQL 데이터 저장, 동적 토큰·진단 로그 보관 및 `postgres_changes` 실시간 구독 |
 | **Auth / Security** | `bcryptjs ^3.0.3`, `httpOnly` Cookie, Next.js Middleware | 비밀번호 해시 검증, 세션 토큰 관리, 관리자 경로 보호 |
-| **Automation / Notify** | Vercel Cron (`vercel.json`), Kakao REST API (`talk_message`) | 23:00 KST 자동 마감 스케줄링 및 카카오 '나에게 보내기' 알림 |
+| **Automation / Notify** | Vercel Cron (`vercel.json`), Kakao REST API (`talk_message`) | 22:00 KST 자동 마감 스케줄링 및 카카오 '나에게 보내기' 알림 |
 
 ## 3. 프로젝트 디렉토리 구조
 
@@ -54,7 +54,7 @@ badminton-app/
 │       │       └── route.ts           # 수동 정모 마감 API (MANUAL_CLOSE)
 │       └── cron/
 │           └── auto-close/
-│               └── route.ts           # 23:00 KST 자동 정모 마감 Cron API (AUTO_CLOSE)
+│               └── route.ts           # 22:00 KST 자동 정모 마감 Cron API (AUTO_CLOSE)
 ├── lib/
 │   ├── supabase.ts                    # 클라이언트용 Supabase (Anon Key)
 │   ├── supabaseAdmin.ts               # 서버 API 전용 Supabase (Service Role Key)
@@ -63,7 +63,7 @@ badminton-app/
 │   ├── kakao-notify.ts                # 카카오 '나에게 보내기' 발송 및 401 만료 시 DB 토큰 갱신·메타 반환
 │   └── kakao-token-store.ts           # Supabase kakao_tokens 테이블 토큰 조회/저장 헬퍼
 ├── middleware.ts                      # /admin/:path* 경로 미들웨어 보호
-└── vercel.json                        # Vercel Cron 스케줄 설정 (0 14 * * * UTC = 23:00 KST)
+└── vercel.json                        # Vercel Cron 스케줄 설정 (0 13 * * * UTC = 22:00 KST)
 ```
 
 ## 4. 주요 기능 상세
@@ -88,7 +88,7 @@ badminton-app/
 ### ③ 자동/수동 마감, 진단 로그 및 카카오톡 알림 (`lib/gathering-close.ts`, `lib/cron-run-log.ts`, `lib/kakao-notify.ts`, `lib/kakao-token-store.ts`)
 
 - **공통 마감 로직 (`executeGatheringClose`)**: 수동 마감(`/api/admin/close-gathering`)과 자동 마감(`/api/cron/auto-close`)이 동일한 서버 코어 함수를 공유합니다.
-- **Vercel Cron 자동 마감**: `vercel.json`에 `"0 14 * * *"`(UTC, 한국 시간 23:00) 스케줄로 등록되어 있으며, `lobby` 대기 조건 없이 `players` 테이블에 선수가 1명 이상 존재하면 실행됩니다. 진행 중인 경기가 있으면 선종료 후 정모·출석을 저장합니다.
+- **Vercel Cron 자동 마감**: `vercel.json`에 `"0 14 * * *"`(UTC, 한국 시간 22:00) 스케줄로 등록되어 있으며, `lobby` 대기 조건 없이 `players` 테이블에 선수가 1명 이상 존재하면 실행됩니다. 진행 중인 경기가 있으면 선종료 후 정모·출석을 저장합니다.
 - **전용 진단 로그 (`cron_run_logs`)**: Vercel Runtime Logs 보존 한계를 보완하기 위해 자동 마감 실행 시 진입 시각(KST), 상태(`UNAUTHORIZED`, `SKIPPED_NO_PLAYERS`, `CLOSED`, `DUPLICATE`, `ERROR`), 선수·코트 수, 카카오 토큰 갱신/재시도 플래그(`token_refreshed`, `retry_attempted`, `retry_ok`, `notify_ok`), 에러 메시지, 워커 IP/User-Agent를 DB에 영구 보관합니다.
 - **카카오톡 '나에게 보내기' 알림**: 마감 완료 / 중복 정모 / 실패 시 카카오 메시지 API(`/v2/api/talk/memo/default/send`)로 결과를 전송하며, `notifyCloseWithMeta()`로 갱신·재시도 메타데이터를 진단 로그에 함께 남깁니다.
 - **DB 기반 토큰 자동 갱신**: 동적 토큰(`access_token`, `refresh_token`)을 Supabase `kakao_tokens` 테이블에 보관합니다. `401` 만료 시 `KAKAO_REST_API_KEY` 및 `KAKAO_CLIENT_SECRET`으로 재발급한 뒤 새 토큰을 즉시 DB에 `upsert`하여 Vercel 환경 변수 불일치 문제를 방지합니다.

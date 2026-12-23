@@ -41,14 +41,13 @@ export async function GET(request: Request) {
     return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
   }
 
-  // requireLobbyPlayers: false -> lobby 대기 인원 여부와 무관하게 players 존재 시 마감 진행
+  // players 존재 시 마감 진행
   const result = await executeGatheringClose({
     source: 'AUTO_CLOSE',
     actorId: 'SYSTEM_CRON',
     path: '/api/cron/auto-close',
     ipAddress: ip,
     userAgent,
-    requireLobbyPlayers: false,
     startedAtKst,
   });
 

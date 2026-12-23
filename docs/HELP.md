@@ -11,7 +11,7 @@
 - **동적 토큰 저장소**: `lib/kakao-token-store.ts` (`loadKakaoTokens`, `saveKakaoTokens`)
 - **자동 마감 진단 로그**: `lib/cron-run-log.ts` (`insertCronRunLog`, `formatKstTimestamp`)
 - **수동 마감 진입점**: `app/api/admin/close-gathering/route.ts` (`/admin/courts` 화면의 **오늘의 정모 종료** 버튼)
-- **자동 마감 진입점**: `app/api/cron/auto-close/route.ts` (`vercel.json`의 23:00 KST Cron 스케줄)
+- **자동 마감 진입점**: `app/api/cron/auto-close/route.ts` (`vercel.json`의 22:00 KST Cron 스케줄)
 
 ## 2. 수동 마감과 자동 마감을 분리한 이유
 
@@ -29,7 +29,7 @@
 
 - **`admin_access_logs` (감사 로그)**: 기존과 동일하게 마감 성공/중복/실패의 행위자(`admin_id` vs `SYSTEM_CRON`)와 액션 타입(`MANUAL_CLOSE` vs `AUTO_CLOSE`)을 기록합니다.
 - **`cron_run_logs` (운영 진단 로그)**: 자동 마감(`AUTO_CLOSE`)의 진입 시각(KST), `UNAUTHORIZED` / `SKIPPED_NO_PLAYERS` / `CLOSED` / `DUPLICATE` / `ERROR` 상태, 선수·코트 수, 카카오 `401` 토큰 갱신/재시도 플래그, 워커 IP/User-Agent를 보관해 Vercel Runtime Logs 보존 한계를 보완합니다.
-- 카카오톡 **'나에게 보내기'** 알림 문구도 `[수동 마감(버튼)]`과 `[자동 마감(23:00)]`으로 나뉘어 어떤 경로로 실행되었는지 즉시 파악할 수 있습니다.
+- 카카오톡 **'나에게 보내기'** 알림 문구도 `[수동 마감(버튼)]`과 `[자동 마감(22:00)]`으로 나뉘어 어떤 경로로 실행되었는지 즉시 파악할 수 있습니다.
 
 ### ④ 장애 격리와 응답 성격 분리
 
@@ -41,7 +41,7 @@
 | 구분 | 수동 마감 (`MANUAL_CLOSE`) | 자동 마감 (`AUTO_CLOSE`) |
 | :--- | :--- | :--- |
 | **API 경로** | `/api/admin/close-gathering` (`POST`) | `/api/cron/auto-close` (`GET`) |
-| **호출 주체** | 관리자 화면 (`/admin/courts`) | Vercel Cron (`0 14 * * *` UTC = 23:00 KST) |
+| **호출 주체** | 관리자 화면 (`/admin/courts`) | Vercel Cron (`0 14 * * *` UTC = 22:00 KST) |
 | **인증 방식** | `admin_session` httpOnly 쿠키 + DB 세션 검증 | `CRON_SECRET` Bearer 토큰 |
 | **진행 중 경기 처리** | 마감 불가 (`409 active_games_exist`) | 강제 선종료 후 마감 진행 |
 | **대기 선수 확인** | 전체 참여 선수 0명 여부만 확인 | `lobby` 조건 없이 `players` 테이블에 1명 이상 존재 시 실행 |
@@ -63,7 +63,7 @@ Vercel 환경 변수는 런타임에 코드로 덮어쓸 수 없기 때문에, *
 ## 5. 운영 체크리스트
 
 1. **수동 마감 테스트**: 진행 중인 코트가 없는 상태에서 `/admin/courts` → **오늘의 정모 종료** 클릭 → 카카오톡 수신 및 `/admin/access-logs`의 `MANUAL_CLOSE` 로그 확인.
-2. **자동 마감 테스트**: 당일 중복 정모가 없는 상태에서 23:00 KST 자동 실행 결과 확인(또는 `/api/cron/auto-close` 수동 호출) → `AUTO_CLOSE` 로그, `cron_run_logs` 상태 및 카카오톡 수신 확인.
+2. **자동 마감 테스트**: 당일 중복 정모가 없는 상태에서 22:00 KST 자동 실행 결과 확인(또는 `/api/cron/auto-close` 수동 호출) → `AUTO_CLOSE` 로그, `cron_run_logs` 상태 및 카카오톡 수신 확인.
 3. **카카오 토큰 갱신 확인**: Supabase `kakao_tokens` 테이블(`id = 'default'`)에 초기 토큰이 저장되어 있고 RLS가 활성화되어 있는지 확인하며, 만료 갱신 후 `updated_at` 및 `cron_run_logs`의 `token_refreshed` / `retry_ok` 값을 점검합니다.
 
 ## 6. 실제 동작 순서

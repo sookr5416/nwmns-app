@@ -42,7 +42,6 @@ export async function POST(request: Request) {
     path: '/api/admin/close-gathering',
     ipAddress: ip,
     userAgent,
-    requireLobbyPlayers: false,
     location,
     startTime,
     memo,

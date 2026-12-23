@@ -100,7 +100,7 @@ function resolveStatus(payload: CloseNotifyPayload): CloseNotifyStatus {
 function formatCloseMessage(payload: CloseNotifyPayload): string {
   const effectiveSource = payload.source ?? payload.trigger ?? 'MANUAL_CLOSE';
   const modeLabel =
-    effectiveSource === 'AUTO_CLOSE' ? '자동 마감(23:00)' : '수동 마감(버튼)';
+    effectiveSource === 'AUTO_CLOSE' ? '자동 마감(22:00)' : '수동 마감(버튼)';
   const status = resolveStatus(payload);
   const memberCount = payload.memberCount ?? payload.regularCount;
   const guestCount = payload.guestCount;
@@ -119,22 +119,10 @@ function formatCloseMessage(payload: CloseNotifyPayload): string {
   if (payload.startTime) {
     lines.push(`시간: ${payload.startTime}`);
   }
-  if (payload.gatheringId != null) {
-    lines.push(`정모 ID: ${payload.gatheringId}`);
-  }
   if (memberCount != null || guestCount != null) {
     lines.push(`출석: 정회원 ${memberCount ?? 0}명 / 게스트 ${guestCount ?? 0}명`);
   }
-  if (forcedEndedCourts && forcedEndedCourts > 0) {
-    lines.push(`강제 종료 코트: ${forcedEndedCourts}개`);
-  }
-  if (payload.actor) {
-    lines.push(`처리 주체: ${payload.actor}`);
-  }
-  if (reason) {
-    lines.push(`사유: ${reason}`);
-  }
-
+  
   return lines.join('\n');
 }
 

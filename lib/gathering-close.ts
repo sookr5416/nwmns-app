@@ -8,7 +8,6 @@ export interface CloseGatheringOptions {
   path: string;
   ipAddress: string;
   userAgent: string;
-  requireLobbyPlayers?: boolean;
   startedAtKst?: string;
   location?: string;
   startTime?: string;
