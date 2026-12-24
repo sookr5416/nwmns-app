@@ -1242,104 +1242,6 @@ export async function POST(request: Request) {
 }
 </file>
 
-<file path="app/api/admin/close-gathering/route.ts">
-import { NextResponse } from 'next/server';
-import { cookies, headers } from 'next/headers';
-import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
-import { executeGatheringClose, getClientIp } from '../../../../lib/gathering-close';
-
-export async function POST(request: Request) {
-  const headersList = await headers();
-  const ip = getClientIp(headersList);
-  const userAgent = headersList.get('user-agent') || 'admin-ui';
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get('admin_session')?.value;
-  if (!token) {
-    return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
-  }
-
-  const { data: adminUser } = await supabaseAdmin
-    .from('admin')
-    .select('admin_id, token_expires_at')
-    .eq('session_token', token)
-    .single();
-
-  if (!adminUser || (adminUser.token_expires_at && new Date(adminUser.token_expires_at) < new Date())) {
-    return NextResponse.json({ message: 'Session expired' }, { status: 401 });
-  }
-
-  let location: string | undefined;
-  let startTime: string | undefined;
-  let memo: string | undefined;
-  try {
-    const body = await request.json();
-    location = body?.location;
-    startTime = body?.startTime;
-    memo = body?.memo;
-  } catch {
-    // 본문 없어도 기본값 사용
-  }
-
-  const result = await executeGatheringClose({
-    source: 'MANUAL_CLOSE',
-    actorId: adminUser.admin_id,
-    path: '/api/admin/close-gathering',
-    ipAddress: ip,
-    userAgent,
-    location,
-    startTime,
-    memo,
-  });
-
-  const { httpStatus, ...body } = result;
-  return NextResponse.json(body, { status: httpStatus });
-}
-</file>
-
-<file path="app/components/AdminActivityTracker.tsx">
-'use client';
-
-import { useEffect, useRef } from 'react';
-import { usePathname } from 'next/navigation';
-
-export default function AdminActivityTracker() {
-  const pathname = usePathname();
-  const lastPathRef = useRef<string>('');
-
-  // 현재 로그인된 관리자 ID (세션 스토리지나 로컬 스토리지에 저장된 값 추출)
-  const getAdminId = () => {
-    if (typeof window === 'undefined') return 'ADMIN';
-    return localStorage.getItem('adminId') || sessionStorage.getItem('adminId') || 'ADMIN';
-  };
-
-  // 2. 창 닫기 / 탭 종료 감지 (WINDOW_CLOSE)
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      const adminId = getAdminId();
-      const payload = JSON.stringify({
-        adminId,
-        actionType: 'WINDOW_CLOSE',
-        path: window.location.pathname,
-      });
-
-      // 창이 닫힐 때는 fetch 대신 브라우저 백그라운드 전송 보장 기술인 sendBeacon 사용
-      if (navigator.sendBeacon) {
-        const blob = new Blob([payload], { type: 'application/json' });
-        navigator.sendBeacon('/api/admin/log', blob);
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, []);
-
-  return null;
-}
-</file>
-
 <file path="app/components/CustomPopup.tsx">
 'use client';
 
@@ -1501,54 +1403,69 @@ export default function CustomPopup({ popup, onClose }: CustomPopupProps) {
 }
 </file>
 
-<file path="app/api/admin/log/route.ts">
+<file path="app/api/admin/close-gathering/route.ts">
 import { NextResponse } from 'next/server';
-import { headers, cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
+import { executeGatheringClose, getClientIp } from '../../../../lib/gathering-close';
+
+// 401 응답과 함께 stale/만료된 admin_session 쿠키를 정리하는 헬퍼
+function unauthorizedResponse(message: string) {
+  const response = NextResponse.json({ message }, { status: 401 });
+  response.cookies.delete('admin_session');
+  return response;
+}
 
 export async function POST(request: Request) {
-  try {
-    const headersList = await headers();
-    const rawIp = headersList.get('x-forwarded-for')?.split(',')[0].trim() || headersList.get('x-real-ip') || '127.0.0.1';
-    const ip = (rawIp === '::1' || rawIp === '::ffff:127.0.0.1') ? '127.0.0.1' : rawIp;
-    const userAgent = headersList.get('user-agent') || 'unknown';
+  const headersList = await headers();
+  const ip = getClientIp(headersList);
+  const userAgent = headersList.get('user-agent') || 'admin-ui';
 
-    // 1. 안전한 httpOnly 쿠키에서 관리자 토큰 꺼내기
-    const cookieStore = await cookies();
-    const token = cookieStore.get('admin_session')?.value;
-    
-    let adminId = 'UNKNOWN';
-    
-    // 2. 토큰이 있으면 서버 마스터키(supabaseAdmin)로 관리자 ID 조회
-    if (token) {
-      const { data } = await supabaseAdmin
-        .from('admin')
-        .select('admin_id')
-        .eq('session_token', token)
-        .single();
-        
-      if (data) adminId = data.admin_id;
-    }
-
-    const body = await request.json();
-    const { actionType, path, reason } = body;
-
-    // 3. 로그 저장 (actionType에 MEMBER_CREATE 등 상세 사유도 그대로 저장)
-    await supabaseAdmin.from('admin_access_logs').insert([{
-      admin_id: adminId,
-      status: (actionType || '').includes('FAILED') ? 'FAILED' : 'SUCCESS',
-      action_type: actionType,
-      path: path || null,
-      ip_address: ip,
-      user_agent: userAgent,
-      failure_reason: reason || null,
-    }]);
-
-    return NextResponse.json({ success: true }, { status: 200 });
-  } catch (error) {
-    console.error('활동 로그 저장 오류:', error);
-    return NextResponse.json({ success: false }, { status: 500 });
+  // 1. httpOnly 쿠키에서 관리자 세션 토큰 확인
+  const cookieStore = await cookies();
+  const token = cookieStore.get('admin_session')?.value;
+  if (!token) {
+    return unauthorizedResponse('Unauthorized');
   }
+
+  // 2. DB 세션 토큰 및 만료 시각 검증
+  const { data: adminUser } = await supabaseAdmin
+    .from('admin')
+    .select('admin_id, token_expires_at')
+    .eq('session_token', token)
+    .single();
+
+  if (!adminUser || (adminUser.token_expires_at && new Date(adminUser.token_expires_at) < new Date())) {
+    return unauthorizedResponse('Session expired');
+  }
+
+  // 3. 선택적 마감 메타데이터 파싱(본문이 없어도 기본값 사용)
+  let location: string | undefined;
+  let startTime: string | undefined;
+  let memo: string | undefined;
+  try {
+    const body = await request.json();
+    location = body?.location;
+    startTime = body?.startTime;
+    memo = body?.memo;
+  } catch {
+    // 본문 없어도 기본값 사용
+  }
+
+  // 4. 공통 수동 마감 코어 실행
+  const result = await executeGatheringClose({
+    source: 'MANUAL_CLOSE',
+    actorId: adminUser.admin_id,
+    path: '/api/admin/close-gathering',
+    ipAddress: ip,
+    userAgent,
+    location,
+    startTime,
+    memo,
+  });
+
+  const { httpStatus, ...body } = result;
+  return NextResponse.json(body, { status: httpStatus });
 }
 </file>
 
@@ -1699,6 +1616,38 @@ export async function POST(request: Request) {
 */
 </file>
 
+<file path="app/components/AdminActivityTracker.tsx">
+'use client';
+
+import { useEffect } from 'react';
+
+// 관리자 창 닫기(WINDOW_CLOSE)를 백그라운드 sendBeacon으로 기록하는 컴포넌트
+// 실제 adminId는 클라이언트 저장소(localStorage/sessionStorage) 대신 서버의 httpOnly 쿠키 세션으로 판별한다.
+export default function AdminActivityTracker() {
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      const payload = JSON.stringify({
+        actionType: 'WINDOW_CLOSE',
+        path: window.location.pathname,
+      });
+
+      // 페이지 이탈 시 fetch보다 전송 보장력이 높은 sendBeacon 사용
+      if (navigator.sendBeacon) {
+        const blob = new Blob([payload], { type: 'application/json' });
+        navigator.sendBeacon('/api/admin/log', blob);
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, []);
+
+  return null;
+}
+</file>
+
 <file path="app/types/index.ts">
 export interface Player {
   id: string;
@@ -1721,68 +1670,70 @@ export interface Court {
 }
 </file>
 
-<file path="app/api/cron/auto-close/route.ts">
+<file path="app/api/admin/log/route.ts">
 import { NextResponse } from 'next/server';
-import { headers } from 'next/headers';
+import { headers, cookies } from 'next/headers';
 import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
-import { executeGatheringClose, getClientIp, getKstDateString } from '../../../../lib/gathering-close';
-import { formatKstTimestamp, insertCronRunLog } from '../../../../lib/cron-run-log';
 
-export async function GET(request: Request) {
-  const headersList = await headers();
-  const ip = getClientIp(headersList);
-  const userAgent = headersList.get('user-agent') || 'vercel-cron';
+export async function POST(request: Request) {
+  try {
+    const headersList = await headers();
+    const rawIp =
+      headersList.get('x-forwarded-for')?.split(',')[0].trim() ||
+      headersList.get('x-real-ip') ||
+      '127.0.0.1';
+    const ip = rawIp === '::1' || rawIp === '::ffff:127.0.0.1' ? '127.0.0.1' : rawIp;
+    const userAgent = headersList.get('user-agent') || 'unknown';
 
-  // Cron 진입 시점(KST)을 고정해 스킵/성공/실패/인증오류 로그에 동일하게 남김
-  const startedAtKst = formatKstTimestamp();
-  const dateKst = getKstDateString();
+    // 1. 안전한 httpOnly 쿠키에서 관리자 세션 토큰을 꺼낸다.
+    const cookieStore = await cookies();
+    const token = cookieStore.get('admin_session')?.value;
 
-  const authHeader = request.headers.get('authorization');
-  const cronSecret = process.env.CRON_SECRET;
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
-    // 기존 감사 로그와 별도로 cron_run_logs에도 무단/불일치 호출을 기록
-    await Promise.all([
-      supabaseAdmin.from('admin_access_logs').insert([
-        {
-          admin_id: 'SYSTEM_CRON',
-          status: 'FAILED',
-          action_type: 'AUTO_CLOSE',
-          path: '/api/cron/auto-close',
-          ip_address: ip,
-          user_agent: userAgent,
-          failure_reason: 'Cron 인증 토큰 불일치',
-        },
-      ]),
-      insertCronRunLog({
-        dateKst,
-        startedAtKst,
-        status: 'UNAUTHORIZED',
-        errorMessage: 'Cron 인증 토큰 불일치',
-        ipAddress: ip,
-        userAgent,
-      }),
+    let adminId = 'UNKNOWN';
+
+    // 2. 토큰이 있으면 서버 전용 키(supabaseAdmin)로 실제 관리자 ID를 조회한다.
+    //    (클라이언트가 body로 넘기는 adminId는 신뢰하지 않음)
+    if (token) {
+      const { data } = await supabaseAdmin
+        .from('admin')
+        .select('admin_id')
+        .eq('session_token', token)
+        .single();
+
+      if (data?.admin_id) {
+        adminId = data.admin_id;
+      }
+    }
+
+    // 3. 요청 본문 파싱 실패 시 null 처리 후 actionType 형식·길이만 최소 검증
+    const body = await request.json().catch(() => null);
+    const rawActionType = typeof body?.actionType === 'string' ? body.actionType.trim() : '';
+    if (!rawActionType || rawActionType.length > 50) {
+      return NextResponse.json({ success: false, message: 'Invalid actionType' }, { status: 400 });
+    }
+
+    // 4. 과도한 문자열 적재를 막기 위해 path·reason 길이를 상한선으로 자름
+    const path = typeof body?.path === 'string' ? body.path.slice(0, 200) : null;
+    const reason = typeof body?.reason === 'string' ? body.reason.slice(0, 500) : null;
+
+    // 5. 활동 로그 저장
+    await supabaseAdmin.from('admin_access_logs').insert([
+      {
+        admin_id: adminId,
+        status: rawActionType.includes('FAILED') ? 'FAILED' : 'SUCCESS',
+        action_type: rawActionType,
+        path,
+        ip_address: ip,
+        user_agent: userAgent,
+        failure_reason: reason,
+      },
     ]);
-    return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
+
+    return NextResponse.json({ success: true }, { status: 200 });
+  } catch (error) {
+    console.error('활동 로그 저장 오류:', error);
+    return NextResponse.json({ success: false }, { status: 500 });
   }
-
-  // players 존재 시 마감 진행
-  const result = await executeGatheringClose({
-    source: 'AUTO_CLOSE',
-    actorId: 'SYSTEM_CRON',
-    path: '/api/cron/auto-close',
-    ipAddress: ip,
-    userAgent,
-    startedAtKst,
-  });
-
-  const { httpStatus, ...body } = result;
-  return NextResponse.json(
-    {
-      ...body,
-      dateStr: body.dateStr ?? getKstDateString(),
-    },
-    { status: httpStatus }
-  );
 }
 </file>
 
@@ -2704,6 +2655,77 @@ export async function notifyCloseSafe(
 ): Promise<boolean> {
   const meta = await notifyCloseWithMeta(payload);
   return meta.sent;
+}
+</file>
+
+<file path="app/api/cron/auto-close/route.ts">
+import { NextResponse } from 'next/server';
+import { headers } from 'next/headers';
+import { supabaseAdmin } from '../../../../lib/supabaseAdmin';
+import { executeGatheringClose, getClientIp, getKstDateString } from '../../../../lib/gathering-close';
+import { formatKstTimestamp, insertCronRunLog } from '../../../../lib/cron-run-log';
+
+export async function GET(request: Request) {
+  const headersList = await headers();
+  const ip = getClientIp(headersList);
+  const userAgent = headersList.get('user-agent') || 'vercel-cron';
+
+  // Cron 진입 시점(KST)을 고정해 스킵/성공/실패/인증오류 로그에 동일하게 남김
+  const startedAtKst = formatKstTimestamp();
+  const dateKst = getKstDateString();
+
+  const authHeader = request.headers.get('authorization');
+  const cronSecret = process.env.CRON_SECRET;
+
+  // Fail-Closed: CRON_SECRET이 미설정/빈 문자열이거나 헤더가 일치하지 않으면 즉시 401 차단
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+    const failureReason = !cronSecret
+      ? 'CRON_SECRET 환경변수 미설정'
+      : 'Cron 인증 토큰 불일치';
+
+    // 기존 감사 로그와 별도로 cron_run_logs에도 무단/설정오류 호출을 기록
+    await Promise.all([
+      supabaseAdmin.from('admin_access_logs').insert([
+        {
+          admin_id: 'SYSTEM_CRON',
+          status: 'FAILED',
+          action_type: 'AUTO_CLOSE',
+          path: '/api/cron/auto-close',
+          ip_address: ip,
+          user_agent: userAgent,
+          failure_reason: failureReason,
+        },
+      ]),
+      insertCronRunLog({
+        dateKst,
+        startedAtKst,
+        status: 'UNAUTHORIZED',
+        errorMessage: failureReason,
+        ipAddress: ip,
+        userAgent,
+      }),
+    ]);
+    return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
+  }
+
+  // players 존재 시 마감 진행
+  const result = await executeGatheringClose({
+    source: 'AUTO_CLOSE',
+    actorId: 'SYSTEM_CRON',
+    path: '/api/cron/auto-close',
+    ipAddress: ip,
+    userAgent,
+    startedAtKst,
+  });
+
+  const { httpStatus, ...body } = result;
+  return NextResponse.json(
+    {
+      ...body,
+      dateStr: body.dateStr ?? getKstDateString(),
+    },
+    { status: httpStatus }
+  );
 }
 </file>
 
@@ -4510,13 +4532,14 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const [currentAdminId, setCurrentAdminId] = useState<string>('ADMIN');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
 
-  const lastLoggedPathRef = useRef<string>('');
+  // /api/admin/auth로 검증된 서버 세션 기준 관리자 ID를 보관한다.
   const adminIdRef = useRef<string>('ADMIN');
 
   useEffect(() => {
     adminIdRef.current = currentAdminId;
   }, [currentAdminId]);
 
+  // 저장된 사이드바 열림/닫힘 상태를 초기 로드 시 복원한다.
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
@@ -4524,7 +4547,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         setIsSidebarOpen(saved === 'true');
       }
     } catch {
-      // localStorage 접근 불가 시 기본값 유지
+      // localStorage 접근 불가 시 기본값(열림) 유지
     }
   }, []);
 
@@ -4540,6 +4563,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     });
   };
 
+  // 사이드바가 열려 있을 때 Esc 키로 닫을 수 있게 처리한다.
   useEffect(() => {
     if (!isSidebarOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -4556,6 +4580,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isSidebarOpen]);
 
+  // 서버 API로 httpOnly 쿠키 세션 유효성을 검증한다.
   useEffect(() => {
     const verifySession = async () => {
       try {
@@ -4578,18 +4603,13 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     verifySession();
   }, [router]);
 
-  useEffect(() => {
-    if (!isAuthorized || !pathname) return;
-    if (lastLoggedPathRef.current === pathname) return;
-    lastLoggedPathRef.current = pathname;
-  }, [pathname, isAuthorized]);
-
+  // 창 닫기/탭 종료 시 sendBeacon으로 WINDOW_CLOSE 로그를 전송한다.
+  // adminId는 위변조 가능한 클라이언트 값 대신 서버의 httpOnly 쿠키 세션으로 매핑하므로 생략한다.
   useEffect(() => {
     if (!isAuthorized) return;
 
     const handleBeforeUnload = () => {
       const payload = JSON.stringify({
-        adminId: adminIdRef.current || 'ADMIN',
         actionType: 'WINDOW_CLOSE',
         path: window.location.pathname,
       });
@@ -4625,7 +4645,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-screen w-screen bg-slate-100 overflow-hidden relative">
-      {/* 모바일 메뉴 열림 시 배경 */}
+      {/* 모바일에서 사이드바가 열렸을 때 배경 딤 처리 */}
       {isSidebarOpen && (
         <div
           onClick={toggleSidebar}

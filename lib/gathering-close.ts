@@ -41,6 +41,20 @@ export function getClientIp(headersList: Headers): string {
   return rawIp === '::1' || rawIp === '::ffff:127.0.0.1' ? '127.0.0.1' : rawIp;
 }
 
+// 일시적 오류(JWT issued at future 등) 대비 1회 재시도
+async function withSingleRetry<T>(
+  label: string,
+  fn: () => Promise<{ data: T | null; error: { message: string } | null }>,
+  delayMs = 500
+): Promise<{ data: T | null; error: { message: string } | null }> {
+  const first = await fn();
+  if (!first.error) return first;
+
+  console.warn(`[gathering-close] ${label} 1차 실패, 재시도 예정:`, first.error.message);
+  await new Promise((resolve) => setTimeout(resolve, delayMs));
+  return fn();
+}
+
 async function writeCloseLog(
   options: CloseGatheringOptions,
   status: 'SUCCESS' | 'FAILED',
@@ -69,17 +83,15 @@ export async function executeGatheringClose(
   const memo = options.memo?.trim() || '정기 정모';
 
   try {
-    // 기존 lobby 선별 체크는 제거하고 players / courts 전체를 조회
-    const [{ data: allPlayers, error: playersError }, { data: allCourts, error: courtsError }] =
-      await Promise.all([
-        supabaseAdmin.from('players').select('*'),
-        supabaseAdmin.from('courts').select('*'),
-      ]);
+    // 1. players 테이블만 먼저 조회 (오류 시 1회 재시도)
+    const { data: allPlayers, error: playersError } = await withSingleRetry(
+      '선수 목록 조회',
+      async () => supabaseAdmin.from('players').select('*')
+    );
 
     if (playersError) throw new Error(`선수 목록 조회 실패: ${playersError.message}`);
-    if (courtsError) throw new Error(`코트 목록 조회 실패: ${courtsError.message}`);
 
-    // lobby 상태 필터를 쓰지 않고, players 테이블에 1명이라도 있으면 자동 마감 대상으로 판단
+    // players 테이블에 행이 하나도 없으면 즉시 종료
     if (!allPlayers || allPlayers.length === 0) {
       if (options.source === 'AUTO_CLOSE') {
         await insertCronRunLog({
@@ -87,7 +99,7 @@ export async function executeGatheringClose(
           startedAtKst,
           status: 'SKIPPED_NO_PLAYERS',
           playersCount: 0,
-          courtsCount: allCourts?.length ?? 0,
+          courtsCount: 0,
           ipAddress: options.ipAddress,
           userAgent: options.userAgent,
         });
@@ -101,6 +113,7 @@ export async function executeGatheringClose(
       };
     }
 
+    // 2. 당일 정모 중복 여부 확인
     const { data: existingGatherings, error: existingError } = await supabaseAdmin
       .from('gatherings')
       .select('id')
@@ -115,7 +128,7 @@ export async function executeGatheringClose(
           startedAtKst,
           status: 'ERROR',
           playersCount: allPlayers.length,
-          courtsCount: allCourts?.length ?? 0,
+          courtsCount: 0,
           errorMessage: `기존 정모 조회 오류: ${existingError.message}`,
           ipAddress: options.ipAddress,
           userAgent: options.userAgent,
@@ -152,7 +165,7 @@ export async function executeGatheringClose(
           startedAtKst,
           status: 'DUPLICATE',
           playersCount: allPlayers.length,
-          courtsCount: allCourts?.length ?? 0,
+          courtsCount: 0,
           tokenRefreshed: notifyMeta.tokenRefreshed,
           retryAttempted: notifyMeta.retryAttempted,
           retryOk: notifyMeta.retryOk,
@@ -173,66 +186,54 @@ export async function executeGatheringClose(
       };
     }
 
-    const activeCourts = (allCourts || []).filter(
-      (c) => c.start_time !== null && c.start_time !== undefined
-    );
-
-    if (options.source === 'MANUAL_CLOSE' && activeCourts.length > 0) {
-      return {
-        httpStatus: 409,
-        success: false,
-        closed: false,
-        reason: 'active_games_exist',
-        dateStr: todayDate,
-        message: '현재 진행 중인 경기가 있습니다.',
-      };
-    }
-
-    const finishedAt = Date.now();
-    let workingPlayers = [...allPlayers];
-
-    if (activeCourts.length > 0) {
-      const activeCourtIds = new Set(activeCourts.map((c) => c.id));
-
-      for (const court of activeCourts) {
-        const { error: resetCourtError } = await supabaseAdmin
-          .from('courts')
-          .update({ start_time: null })
-          .eq('id', court.id);
-        if (resetCourtError) {
-          throw new Error(`진행 중 코트(${court.title}) 초기화 실패: ${resetCourtError.message}`);
-        }
-      }
-
-      const playersToFinish = workingPlayers.filter((p) => activeCourtIds.has(p.status));
-      for (const p of playersToFinish) {
-        const nextCount = (Number(p.count) || 0) + 1;
-        const { error: updatePlayerError } = await supabaseAdmin
-          .from('players')
-          .update({
-            status: 'lobby',
-            count: nextCount,
-            last_game_end_time: finishedAt,
-          })
-          .eq('id', p.id);
-
-        if (updatePlayerError) {
-          throw new Error(`진행 중 경기 선수(${p.name}) 종료 처리 실패: ${updatePlayerError.message}`);
-        }
-      }
-
-      workingPlayers = workingPlayers.map((p) =>
-        activeCourtIds.has(p.status)
-          ? {
-              ...p,
-              status: 'lobby',
-              count: (Number(p.count) || 0) + 1,
-              last_game_end_time: finishedAt,
-            }
-          : p
+    // 3. 수동 마감일 때만 진행 중 코트 여부 검사
+    if (options.source === 'MANUAL_CLOSE') {
+      const { data: activeCourts, error: courtsError } = await withSingleRetry(
+        '진행 중 코트 조회',
+        async () =>
+          supabaseAdmin
+            .from('courts')
+            .select('id')
+            .eq('type', 'game')
+            .not('start_time', 'is', null)
+            .limit(1)
       );
+
+      if (courtsError) throw new Error(`진행 중 코트 조회 실패: ${courtsError.message}`);
+
+      if (activeCourts && activeCourts.length > 0) {
+        return {
+          httpStatus: 409,
+          success: false,
+          closed: false,
+          reason: 'active_games_exist',
+          dateStr: todayDate,
+          message: '현재 진행 중인 경기가 있습니다.',
+        };
+      }
     }
 
+    // 4. 자동 마감일 때는 조회 없이 type = 'game' 코트의 start_time을 바로 null로 일괄 초기화
+    let forcedEndedCourts = 0;
+    if (options.source === 'AUTO_CLOSE') {
+      const { data: resetCourts, error: resetCourtError } = await withSingleRetry(
+        '게임 코트 초기화',
+        async () =>
+          supabaseAdmin
+            .from('courts')
+            .update({ start_time: null })
+            .eq('type', 'game')
+            .not('start_time', 'is', null)
+            .select('id')
+      );
+
+      if (resetCourtError) {
+        throw new Error(`게임 코트 일괄 초기화 실패: ${resetCourtError.message}`);
+      }
+      forcedEndedCourts = resetCourts?.length ?? 0;
+    }
+
+    // 5. 정모 생성
     const { data: newGathering, error: gatheringError } = await supabaseAdmin
       .from('gatherings')
       .insert([{ gathering_date: todayDate, location, start_time: startTime, memo }])
@@ -243,6 +244,7 @@ export async function executeGatheringClose(
       throw new Error(`정모 생성 실패: ${gatheringError?.message || '데이터 없음'}`);
     }
 
+    // 6. 회원 목록 및 당일 기존 출석 조회
     const [{ data: allMembers, error: membersError }, { data: existingAttendances, error: attError }] =
       await Promise.all([
         supabaseAdmin.from('members').select('id, name, age, gender'),
@@ -263,7 +265,7 @@ export async function executeGatheringClose(
       attended_date: string;
     }[] = [];
 
-    for (const p of workingPlayers) {
+    for (const p of allPlayers) {
       const matchedMember = allMembers?.find(
         (m) =>
           m.name.trim() === String(p.name || '').trim() &&
@@ -305,17 +307,18 @@ export async function executeGatheringClose(
       if (guestInsertErr) throw new Error(`게스트 출석 저장 실패: ${guestInsertErr.message}`);
     }
 
+    // 7. 당일 선수 데이터 일괄 삭제
     const { error: deleteErr } = await supabaseAdmin.from('players').delete().neq('id', '0');
     if (deleteErr) throw new Error(`당일 선수 데이터 초기화 실패: ${deleteErr.message}`);
 
     const summary =
       options.source === 'AUTO_CLOSE'
-        ? `자동 마감 완료 (정회원 ${attendanceInserts.length}명, 게스트 ${guestAttendanceInserts.length}명, 선종료 코트 ${activeCourts.length}개)`
+        ? `자동 마감 완료 (정회원 ${attendanceInserts.length}명, 게스트 ${guestAttendanceInserts.length}명, 선종료 코트 ${forcedEndedCourts}개)`
         : `수동 마감 완료 (정회원 ${attendanceInserts.length}명, 게스트 ${guestAttendanceInserts.length}명)`;
 
     await writeCloseLog(options, 'SUCCESS', summary);
 
-    // 카카오 알림 발송 + 401 갱신/재시도 메타데이터 수집
+    // 8. 카카오 알림 발송 + 메타데이터 수집
     const notifyMeta = await notifyCloseWithMeta({
       source: options.source,
       trigger: options.source,
@@ -327,19 +330,18 @@ export async function executeGatheringClose(
       startTime,
       memberCount: attendanceInserts.length,
       guestCount: guestAttendanceInserts.length,
-      forcedEndedCourts: activeCourts.length,
+      forcedEndedCourts,
       actor: options.actorId,
     });
 
-    // 자동 마감일 때만 진단 테이블에 실행/토큰/알림 결과 기록
     if (options.source === 'AUTO_CLOSE') {
       await insertCronRunLog({
         dateKst: todayDate,
         startedAtKst,
         status: 'CLOSED',
         playersCount: allPlayers.length,
-        courtsCount: allCourts?.length ?? 0,
-        forcedEndedCourts: activeCourts.length,
+        courtsCount: forcedEndedCourts,
+        forcedEndedCourts,
         tokenRefreshed: notifyMeta.tokenRefreshed,
         retryAttempted: notifyMeta.retryAttempted,
         retryOk: notifyMeta.retryOk,
@@ -356,7 +358,7 @@ export async function executeGatheringClose(
       closed: true,
       dateStr: todayDate,
       gatheringId: newGathering.id,
-      finishedGamesCount: activeCourts.length,
+      finishedGamesCount: forcedEndedCourts,
       regularCount: attendanceInserts.length,
       guestCount: guestAttendanceInserts.length,
     };
@@ -377,6 +379,7 @@ export async function executeGatheringClose(
       closed: false,
       actor: options.actorId,
       reason: message,
+      errorMessage: message,
     });
 
     if (options.source === 'AUTO_CLOSE') {

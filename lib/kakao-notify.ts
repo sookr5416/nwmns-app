@@ -104,7 +104,6 @@ function formatCloseMessage(payload: CloseNotifyPayload): string {
   const status = resolveStatus(payload);
   const memberCount = payload.memberCount ?? payload.regularCount;
   const guestCount = payload.guestCount;
-  const forcedEndedCourts = payload.forcedEndedCourts ?? payload.finishedGamesCount;
   const reason = payload.reason ?? payload.errorMessage;
 
   const lines = [
@@ -122,7 +121,10 @@ function formatCloseMessage(payload: CloseNotifyPayload): string {
   if (memberCount != null || guestCount != null) {
     lines.push(`출석: 정회원 ${memberCount ?? 0}명 / 게스트 ${guestCount ?? 0}명`);
   }
-  
+  if ((status === 'ERROR' || status === 'DUPLICATE') && reason) {
+    lines.push(`사유: ${reason}`);
+  }
+
   return lines.join('\n');
 }
 
